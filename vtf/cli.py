@@ -101,7 +101,7 @@ def cmd_eval(args) -> int:
     rows = evaluate(root, tasks, model, variants, workers=args.workers)
     s = summarize_results(rows)
     print(f"{model.name}: {s['n']} answers · accuracy {100 * s['accuracy']:.1f}% "
-          f"(chance {100 * s['chance']:.1f}%) · cost ${s['cost_usd']:.4f}")
+          f"(chance {100 * s['chance']:.1f}%) · cost ${s['cost_usd']:.4f} (spent now ${s['spent_usd']:.4f}, rest from cache)")
     return 0
 
 
@@ -110,7 +110,15 @@ def cmd_report(args) -> int:
     from vtf.report.build import build_report
 
     cfg = load_config(args.config)
-    out = build_report(_dataset_dir(args, cfg))
+    if getattr(args, "datasets", None):
+        roots = [Path(p) for p in args.datasets.split(",")]
+    elif getattr(args, "dataset", None):
+        roots = [Path(args.dataset)]
+    else:  # every dataset under the output directory
+        base = Path(cfg.get("dataset", {}).get("out_dir", "out"))
+        roots = sorted(p.parent for p in base.glob("*/manifest.json"))
+    out = Path(args.out) if getattr(args, "out", None) else roots[0].parent / "report" / "index.html"
+    out = build_report(roots, out)
     print(f"report -> {out}")
     return 0
 
@@ -165,8 +173,10 @@ def main(argv: list[str] | None = None) -> int:
     sp.add_argument("--include-unverified", action="store_true")
     sp.set_defaults(fn=cmd_eval)
 
-    sp = sub.add_parser("report", help="build the HTML report")
+    sp = sub.add_parser("report", help="build the HTML report (all datasets under out/ by default)")
     ds(sp)
+    sp.add_argument("--datasets", help="comma-separated dataset directories")
+    sp.add_argument("--out", help="output HTML path (default: out/report/index.html)")
     sp.set_defaults(fn=cmd_report)
 
     sp = sub.add_parser("run", help="offline end-to-end: generate, verify, baselines, report")

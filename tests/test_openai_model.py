@@ -5,7 +5,7 @@ import json
 import pytest
 
 from vtf.core.family import Context, get_family
-from vtf.evaluate import evaluate
+from vtf.evaluate import evaluate, summarize_results
 from vtf.models.budget import BudgetExceeded
 from vtf.models.openai_model import OpenAIModel, image_tokens
 from vtf.pipeline import generate_item, item_for
@@ -54,7 +54,11 @@ def test_calls_cached_costed_and_scored(tmp_path, tasks, monkeypatch):
 
     rows2 = evaluate(ctx.root, ts, m, [0], progress=False, workers=2)
     assert len(calls) == len(ts), "second run must come from the cache"
-    assert all(r["cached"] and r["cost_usd"] == 0 for r in rows2)
+    # cached answers keep their list price for reporting, but nothing new is spent
+    assert all(r["cached"] for r in rows2)
+    assert [r["cost_usd"] for r in rows2] == [r["cost_usd"] for r in rows]
+    assert summarize_results(rows2)["spent_usd"] == 0
+    assert json.loads((tmp_path / "cache" / "spend.json").read_text()) == spend
     assert [r["correct"] for r in rows] == [r["correct"] for r in rows2]
 
 

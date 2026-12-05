@@ -70,6 +70,8 @@ class OpenAIModel(Model):
         self.price_in, self.price_out = float(price["input"]), float(price["output"])
         suffix = "" if (self.effort == defaults.get("effort", "none") and self.detail == defaults.get("detail", "auto")) \
             else f"[effort={self.effort},detail={self.detail}]"
+        if self.max_output_tokens != int(defaults.get("max_output_tokens", 400)):
+            suffix = f"[effort={self.effort},detail={self.detail},max_tokens={self.max_output_tokens}]"
         self.name = f"openai:{model}{suffix}"
         self.cache = ResponseCache(Path(config.get("cache_dir", ".cache")) / "responses")
         self.budget = Budget(Path(config.get("cache_dir", ".cache")) / "spend.json",
@@ -123,7 +125,9 @@ class OpenAIModel(Model):
                      "max_out": self.max_output_tokens, "prompt": prompt, "image": task.image_sha256}
         hit = self.cache.get(key_parts)
         if hit is not None:
-            return Reply(hit["text"], 0.0, True, 0.0, hit.get("error"))
+            u = hit.get("usage") or {}
+            list_cost = self.cost(u.get("input_tokens", 0), u.get("output_tokens", 0))
+            return Reply(hit["text"], list_cost, True, 0.0, hit.get("error"))
         if not self.api_key:
             return Reply("", error="OPENAI_API_KEY not set (add it to .env)")
         worst_case = self.cost(image_tokens(640, 480, self.detail) + len(prompt), self.max_output_tokens)

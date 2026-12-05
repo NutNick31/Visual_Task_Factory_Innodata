@@ -100,7 +100,7 @@ def evaluate(root: Path, tasks: list[Task], model: Model, variants: list[int],
                 else:
                     errors.append(e)
                 if progress and i % 25 == 0:
-                    spent = sum(x["cost_usd"] for x in rows)
+                    spent = sum(x["cost_usd"] for x in rows if not x["cached"])
                     print(f"  {i}/{len(jobs)} done · ${spent:.4f} this run")
     if errors:
         print(f"  {len(errors)} calls failed (not scored). First error: {errors[0][:200]}")
@@ -116,5 +116,6 @@ def summarize_results(rows: list[dict]) -> dict:
         return {"n": 0, "accuracy": 0.0, "chance": 0.0, "cost_usd": 0.0}
     acc = sum(r["correct"] for r in rows) / n
     chance = sum(r["chance"] for r in rows) / n
-    cost = sum(r["cost_usd"] for r in rows)
-    return {"n": n, "accuracy": acc, "chance": chance, "cost_usd": cost}
+    cost = sum(r["cost_usd"] for r in rows)  # list price of every answer, cached or not
+    fresh = sum(r["cost_usd"] for r in rows if not r.get("cached"))
+    return {"n": n, "accuracy": acc, "chance": chance, "cost_usd": cost, "spent_usd": fresh}

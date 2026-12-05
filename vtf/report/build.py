@@ -1,4 +1,4 @@
-"""Static HTML report (Phase 1: basic tables; Phase 4 adds curves, diagnosis, recommendations)."""
+"""Self-contained HTML report across one or more datasets (all images embedded)."""
 
 from __future__ import annotations
 
@@ -6,7 +6,7 @@ import base64
 import html
 import io
 import json
-from collections import Counter, defaultdict
+from collections import defaultdict
 from pathlib import Path
 
 import matplotlib
@@ -14,161 +14,438 @@ import matplotlib
 matplotlib.use("Agg")
 import matplotlib.pyplot as plt  # noqa: E402
 
-from vtf.pipeline import read_jsonl  # noqa: E402
+from vtf.report import analysis as A  # noqa: E402
 
-BASELINES = ("oracle", "random", "majority")
+TEXT, TEXT2, GRID, AXIS = "#191919", "#666666", "#ececec", "#c8c8c8"
+SEQ = ["#cce3fd", "#b6d5f8", "#9dc8f7", "#84b9f3", "#6aabf1", "#519ced", "#338ced", "#257de0",
+       "#2370cd", "#1b64be", "#1757ac", "#0f4a96", "#0e3d7e"]
 
 CSS = """
-body{font-family:-apple-system,Segoe UI,Roboto,sans-serif;max-width:1100px;margin:2rem auto;padding:0 1rem;color:#1f2328}
-h1{margin-bottom:.2rem} h2{border-bottom:1px solid #d0d7de;padding-bottom:.3rem;margin-top:2.2rem}
-table{border-collapse:collapse;margin:.6rem 0 1.2rem;font-size:.92rem}
-th,td{border:1px solid #d0d7de;padding:.35rem .6rem;text-align:left} th{background:#f6f8fa}
-td.num{text-align:right;font-variant-numeric:tabular-nums}
-.muted{color:#656d76}.ok{color:#1a7f37}.bad{color:#cf222e}
-.gallery{display:grid;grid-template-columns:repeat(auto-fill,minmax(320px,1fr));gap:1rem}
-.card{border:1px solid #d0d7de;border-radius:6px;padding:.6rem;font-size:.85rem}
-.card img{width:100%;border-radius:4px}
+.viz-root{color-scheme:light;--surface:#ffffff;--surface-2:#f6f7f9;--text:#191919;--text-2:#666666;--line:#e3e5e8;--accent:#257de0}
+body{margin:0;background:var(--surface-2);font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,sans-serif;color:var(--text);line-height:1.5}
+main{max-width:1120px;margin:0 auto;padding:2rem 1.25rem 4rem}
+header h1{font-size:2rem;margin:.2rem 0}.sub{color:var(--text-2);margin:0 0 1.2rem}
+nav{display:flex;flex-wrap:wrap;gap:.4rem;margin:1rem 0 1.6rem}nav a{font-size:.85rem;color:var(--text);text-decoration:none;background:var(--surface);border:1px solid var(--line);padding:.25rem .6rem;border-radius:999px}
+section{background:var(--surface);border:1px solid var(--line);border-radius:10px;padding:1.3rem 1.5rem;margin:1.1rem 0}
+h2{font-size:1.3rem;margin:.1rem 0 .6rem}h3{font-size:1.02rem;margin:1.1rem 0 .4rem}
+.lead{color:var(--text-2);margin-top:0}
+.tiles{display:grid;grid-template-columns:repeat(auto-fit,minmax(170px,1fr));gap:.8rem;margin:1rem 0}
+.tile{background:var(--surface);border:1px solid var(--line);border-radius:10px;padding:.8rem 1rem}
+.tile .v{font-size:1.7rem;font-weight:650;font-variant-numeric:tabular-nums}.tile .l{color:var(--text-2);font-size:.85rem}
+table{border-collapse:collapse;width:100%;font-size:.88rem;margin:.6rem 0 1rem}
+th,td{border-bottom:1px solid var(--line);padding:.4rem .55rem;text-align:left;vertical-align:top}
+th{color:var(--text-2);font-weight:600;background:var(--surface-2)}td.n,th.n{text-align:right;font-variant-numeric:tabular-nums}
+.heat td.c{text-align:center;font-variant-numeric:tabular-nums;font-weight:600;min-width:3.2rem;border:2px solid #fff}
+.swatch{display:inline-block;width:.8rem;height:.8rem;border-radius:3px;margin-right:.35rem;vertical-align:-1px}
+.finding{border-left:3px solid var(--accent);padding:.15rem 0 .15rem .8rem;margin:.7rem 0}
+.rec{border:1px solid var(--line);border-radius:8px;padding:.7rem .9rem;margin:.7rem 0}
+.rec h4{margin:0 0 .3rem;font-size:.98rem}.rec ul{margin:.2rem 0 .2rem 1.1rem;padding:0}
+.tag{display:inline-block;font-size:.75rem;padding:.05rem .45rem;border-radius:999px;background:var(--surface-2);border:1px solid var(--line);color:var(--text-2);margin-left:.3rem}
+.gallery{display:grid;grid-template-columns:repeat(auto-fill,minmax(250px,1fr));gap:.9rem}
+.card{border:1px solid var(--line);border-radius:8px;padding:.55rem;font-size:.82rem;background:var(--surface)}
+.card img{width:100%;border-radius:4px;border:1px solid var(--line)}
+.muted{color:var(--text-2)}code{background:var(--surface-2);padding:.05rem .3rem;border-radius:4px;font-size:.82em}
+figure{margin:.6rem 0 1rem}figure img{max-width:100%}figcaption{color:var(--text-2);font-size:.85rem}
+details summary{cursor:pointer;color:var(--text-2);font-size:.88rem}
+.ok{color:#1a7f37;font-weight:600}.bad{color:#b42318;font-weight:600}
 """
 
 
-def _pct(x: float | None) -> str:
-    return "—" if x is None else f"{100 * x:.1f}%"
+def esc(x) -> str:
+    return html.escape(str(x))
 
 
-def _table(headers: list[str], rows: list[list], num_cols: set[int] | None = None) -> str:
-    num_cols = num_cols or set()
-    out = ["<table><tr>" + "".join(f"<th>{html.escape(str(h))}</th>" for h in headers) + "</tr>"]
-    for r in rows:
-        cells = []
-        for i, c in enumerate(r):
-            cls = ' class="num"' if i in num_cols else ""
-            cells.append(f"<td{cls}>{c}</td>")
-        out.append("<tr>" + "".join(cells) + "</tr>")
-    out.append("</table>")
-    return "\n".join(out)
+def pct(x, d=0) -> str:
+    return "—" if x is None else f"{100 * x:.{d}f}%"
 
 
-def _acc(rows: list[dict]) -> float | None:
-    return sum(r["correct"] for r in rows) / len(rows) if rows else None
+def _style_axes(ax):
+    ax.spines[["top", "right"]].set_visible(False)
+    for s in ("left", "bottom"):
+        ax.spines[s].set_color(AXIS)
+    ax.tick_params(colors=TEXT2, labelsize=8)
+    ax.yaxis.grid(True, color=GRID, linewidth=0.8)
+    ax.set_axisbelow(True)
 
 
-def _group(rows, *keys):
-    g = defaultdict(list)
-    for r in rows:
-        g[tuple(r.get(k) for k in keys)].append(r)
-    return g
-
-
-def _fig_to_data_uri(fig) -> str:
+def _uri(fig) -> str:
     buf = io.BytesIO()
-    fig.savefig(buf, format="png", dpi=110, bbox_inches="tight")
+    fig.savefig(buf, format="png", dpi=130, bbox_inches="tight", facecolor="white")
     plt.close(fig)
     return "data:image/png;base64," + base64.b64encode(buf.getvalue()).decode()
 
 
-def _difficulty_chart(results: dict[str, list[dict]]) -> str:
-    diffs = ["easy", "medium", "hard"]
-    models = list(results)
-    fig, ax = plt.subplots(figsize=(7, 3.2))
-    w = 0.8 / max(1, len(models))
-    for i, m in enumerate(models):
-        g = _group(results[m], "difficulty")
-        accs = [(_acc(g.get((d,), [])) or 0) * 100 for d in diffs]
-        ax.bar([j + i * w for j in range(len(diffs))], accs, width=w, label=m)
-    ax.set_xticks([j + w * (len(models) - 1) / 2 for j in range(len(diffs))])
-    ax.set_xticklabels(diffs)
-    ax.set_ylabel("accuracy (%)")
-    ax.set_ylim(0, 105)
-    ax.legend(fontsize=8, ncol=len(models))
-    ax.spines[["top", "right"]].set_visible(False)
-    return _fig_to_data_uri(fig)
+def _img_uri(path: Path) -> str:
+    return "data:image/png;base64," + base64.b64encode(Path(path).read_bytes()).decode()
 
 
-def build_report(root: Path) -> Path:
-    root = Path(root)
-    manifest = json.loads((root / "manifest.json").read_text())
-    tasks = {r["id"]: r for r in read_jsonl(root / "tasks.jsonl")}
-    ver = read_jsonl(root / "verification.jsonl")
-    results: dict[str, list[dict]] = {}
-    for p in sorted((root / "results").glob("*.jsonl")):
-        rows = read_jsonl(p)
-        if rows:
-            results[rows[0]["model"]] = rows
+def _table(headers, rows, num=()):
+    h = "".join(f"<th class='n'>{esc(x)}</th>" if i in num else f"<th>{esc(x)}</th>" for i, x in enumerate(headers))
+    body = "".join("<tr>" + "".join(f"<td class='n'>{c}</td>" if i in num else f"<td>{c}</td>"
+                                    for i, c in enumerate(r)) + "</tr>" for r in rows)
+    return f"<table><tr>{h}</tr>{body}</table>"
 
-    parts = [f"<!DOCTYPE html><html><head><meta charset='utf-8'><title>Visual Task Factory report</title><style>{CSS}</style></head><body>"]
-    parts.append("<h1>Visual Task Factory — evaluation report</h1>")
-    parts.append(f"<p class='muted'>Dataset <code>{html.escape(root.name)}</code> · seed {manifest['seed']} · "
-                 f"{manifest['num_images']} images · {manifest['num_tasks']} tasks · families: "
-                 f"{', '.join(manifest['families'])}</p>")
 
-    # Dataset composition
-    comp = Counter((t["family"], t["subtype"], t["difficulty"]) for t in tasks.values())
-    parts.append("<h2>Dataset</h2>")
-    parts.append(_table(["family", "subtype", "difficulty", "tasks"],
-                        [[f, s, d, n] for (f, s, d), n in sorted(comp.items())], {3}))
-    tmpl = Counter(t["template"] for t in tasks.values())
-    parts.append(_table(["question template", "tasks"], [[k, v] for k, v in sorted(tmpl.items())], {1}))
+def _heat_cell(k, n):
+    if not n:
+        return "<td class='c muted'>·</td>"
+    a = k / n
+    bg = SEQ[min(len(SEQ) - 1, int(a * (len(SEQ) - 1) + 0.5))]
+    fg = "#ffffff" if a >= 0.55 else TEXT
+    return f"<td class='c' style='background:{bg};color:{fg}' title='{k}/{n} correct'>{100 * a:.0f}<span style='font-weight:400;font-size:.7em'> /{n}</span></td>"
 
-    # Verification
-    parts.append("<h2>Verification</h2>")
-    if ver:
-        npass = sum(r["passed"] for r in ver)
-        parts.append(f"<p><b class='{'ok' if npass == len(ver) else 'bad'}'>{npass}/{len(ver)}</b> tasks passed every check.</p>")
-        checks = defaultdict(lambda: [0, 0])
-        for r in ver:
-            for c in r["checks"]:
-                checks[c["name"]][0] += int(c["passed"])
-                checks[c["name"]][1] += 1
-        parts.append(_table(["check", "passed", "total", "rate"],
-                            [[k, p, t, _pct(p / t)] for k, (p, t) in sorted(checks.items())], {1, 2, 3}))
-    else:
-        parts.append("<p class='bad'>Not verified yet: run <code>vtf verify</code>.</p>")
 
-    if not results:
-        parts.append("<h2>Results</h2><p class='muted'>No results yet: run <code>vtf eval</code>.</p>")
-    else:
-        parts.append("<h2>Overall</h2>")
-        rows = []
-        for m, rs in results.items():
-            chance = sum(r["chance"] for r in rs) / len(rs)
-            cost = sum(r.get("cost_usd", 0) for r in rs)
-            rows.append([m, len(rs), _pct(_acc(rs)), _pct(chance), f"${cost:.4f}"])
-        parts.append(_table(["model", "answers", "accuracy", "chance (random guessing)", "cost"], rows, {1, 2, 3, 4}))
-        parts.append(f"<img src='{_difficulty_chart(results)}' alt='accuracy by difficulty'>")
+# --------------------------------------------------------------------------- charts
 
-        for m, rs in results.items():
-            parts.append(f"<h2>Model: {html.escape(m)}</h2>")
-            g = _group(rs, "family", "subtype", "difficulty")
-            parts.append(_table(["family", "subtype", "difficulty", "n", "accuracy"],
-                                [[f, s, d, len(v), _pct(_acc(v))] for (f, s, d), v in sorted(g.items())], {3, 4}))
-            g = _group(rs, "template")
-            parts.append(_table(["template", "n", "accuracy"],
-                                [[k[0], len(v), _pct(_acc(v))] for k, v in sorted(g.items())], {1, 2}))
-            paired = [r for r in rs if r.get("labeled") is not None and r.get("pair")]
-            if paired:
-                on = [r for r in paired if r["labeled"]]
-                off = [r for r in paired if not r["labeled"]]
-                parts.append("<p><b>Labels on vs off</b> (same charts, printed values removed): "
-                             f"{_pct(_acc(on))} with labels → {_pct(_acc(off))} without.</p>")
-            errs = Counter(r["error_type"] for r in rs if not r["correct"])
-            if errs:
-                parts.append(_table(["error type", "count"], [[k, v] for k, v in errs.most_common()], {1}))
-            if m not in BASELINES:
-                fails = [r for r in rs if not r["correct"]][:12]
-                if fails:
-                    parts.append("<h3>Failure examples</h3><div class='gallery'>")
-                    for r in fails:
-                        t = tasks.get(r["task_id"], {})
-                        q = t.get("questions", ["?"])[r["variant"] % max(1, len(t.get("questions", [1])))]
-                        parts.append(
-                            f"<div class='card'><img src='../{html.escape(t.get('image', ''))}'>"
-                            f"<p><b>Q:</b> {html.escape(q)}<br><b>Expected:</b> {html.escape(str(r['answer']))}"
-                            f"<br><b>Model:</b> {html.escape(str(r['extracted']))}"
-                            f"<br><span class='muted'>{html.escape(str(r['error_type']))} · {r['difficulty']}</span></p></div>")
-                    parts.append("</div>")
+def _figure(src: str, alt: str) -> str:
+    return f"<figure><img alt='{alt}' src='{src}'></figure>" if src else ""
 
-    parts.append("</body></html>")
-    out = root / "report" / "index.html"
+
+def chart_overview(ov):
+    dsets = [d for d in ("demo", "stress", "count_sweep") if any(o["dataset"] == d and not o["baseline"] for o in ov)]
+    if not dsets:
+        return ""
+    titles = {"demo": "Main set (easy · medium · hard)", "stress": "Stress set (extreme)", "count_sweep": "Counting sweep"}
+    fig, axes = plt.subplots(1, len(dsets), figsize=(3.7 * len(dsets), 2.6), sharex=True)
+    axes = [axes] if len(dsets) == 1 else axes
+    for ax, d in zip(axes, dsets):
+        rows = [o for o in ov if o["dataset"] == d and not o["baseline"] and not o["aux"]]
+        rows.sort(key=lambda o: o["acc"])
+        y = range(len(rows))
+        ax.barh(list(y), [100 * o["acc"] for o in rows], color=[A.color(o["model"]) for o in rows],
+                height=0.6, edgecolor="white", linewidth=2)
+        for i, o in enumerate(rows):
+            ax.plot([100 * o["lo"], 100 * o["hi"]], [i, i], color=TEXT2, linewidth=1)
+            ax.text(100 * o["hi"] + 2, i, f"{100 * o['acc']:.0f}%", va="center", fontsize=8, color=TEXT)
+        ax.set_yticks(list(y))
+        ax.set_yticklabels([o["model"] for o in rows], fontsize=8, color=TEXT)
+        ax.set_xlim(0, 115)
+        ax.set_xticks([0, 20, 40, 60, 80, 100])
+        ax.set_title(titles.get(d, d), fontsize=9, color=TEXT, loc="left")
+        _style_axes(ax)
+        ax.yaxis.grid(False)
+        ax.xaxis.grid(True, color=GRID)
+        ax.set_xlabel("accuracy (%) · line = 95% interval", fontsize=8, color=TEXT2)
+    fig.tight_layout()
+    return _uri(fig)
+
+
+def chart_levels(tab):
+    keys = sorted(k for k, v in tab.items() if any(v.get(m) for m in A.BASE_MODELS))
+    if not keys:
+        return ""
+    cols = 4
+    rows = (len(keys) + cols - 1) // cols
+    fig, axes = plt.subplots(rows, cols, figsize=(11, 2.3 * rows), sharey=True)
+    for ax, key in zip(axes.flat, keys):
+        for m in A.BASE_MODELS:
+            lv = tab[key].get(m, {})
+            xs, ys = [], []
+            for i, L in enumerate(A.LEVELS):
+                k, n = lv.get(L, [0, 0])
+                if n:
+                    xs.append(i)
+                    ys.append(100 * k / n)
+            if xs:
+                ax.plot(xs, ys, color=A.color(m), linewidth=2, marker="o", markersize=5,
+                        markeredgecolor="white", markeredgewidth=1.2, label=m)
+        ax.axhline(100 * A.WEAK, color=AXIS, linewidth=0.8, linestyle=(0, (3, 3)))
+        ax.set_xticks(range(4))
+        ax.set_xticklabels(["easy", "med", "hard", "extr"], fontsize=7)
+        ax.set_ylim(-5, 105)
+        ax.set_title(f"{key[0]} · {key[1]}", fontsize=8.5, color=TEXT, loc="left")
+        _style_axes(ax)
+    for ax in list(axes.flat)[len(keys):]:
+        ax.axis("off")
+    handles, labels = axes.flat[0].get_legend_handles_labels()
+    fig.legend(handles, labels, loc="upper right", ncol=2, fontsize=8, frameon=False, bbox_to_anchor=(1, 1.02))
+    fig.supylabel("accuracy (%)", fontsize=8, color=TEXT2)
+    fig.tight_layout()
+    return _uri(fig)
+
+
+def chart_counting(curve):
+    if not curve:
+        return ""
+    fig, ax = plt.subplots(figsize=(6.4, 3.0))
+    for m, series in curve.items():
+        xs = list(range(len(series)))
+        ys = [100 * k / n if n else None for _, k, n, _, _ in series]
+        ax.plot(xs, ys, color=A.color(m), linewidth=2, marker="o", markersize=6,
+                markeredgecolor="white", markeredgewidth=1.2, label=m)
+        ax.annotate(m, (xs[-1], ys[-1]), xytext=(6, 0), textcoords="offset points", fontsize=8,
+                    color=TEXT, va="center")
+    ax.set_xticks(range(len(next(iter(curve.values())))))
+    ax.set_xticklabels([b for b, *_ in next(iter(curve.values()))], fontsize=8)
+    ax.set_xlabel("number of target objects to count (plus distractors)", fontsize=8, color=TEXT2)
+    ax.set_ylabel("accuracy (%)", fontsize=8, color=TEXT2)
+    ax.set_ylim(-5, 108)
+    ax.set_xlim(-0.2, len(xs) - 1 + 1.3)
+    _style_axes(ax)
+    ax.legend(fontsize=8, frameon=False, loc="lower left")
+    fig.tight_layout()
+    return _uri(fig)
+
+
+def chart_experiments(exps):
+    fig, ax = plt.subplots(figsize=(7.5, 0.42 * len(exps) + 0.8))
+    for i, e in enumerate(reversed(exps)):
+        a, b = 100 * e["a"], 100 * e["b"]
+        ax.plot([a, b], [i, i], color=AXIS, linewidth=2, zorder=1)
+        ax.scatter([a], [i], s=55, color="white", edgecolor=A.color(e["model"]), linewidth=2, zorder=2)
+        ax.scatter([b], [i], s=55, color=A.color(e["model"]), edgecolor="white", linewidth=1.2, zorder=3)
+        ax.text(max(a, b) + 2, i, f"{b - a:+.0f} pts", va="center", fontsize=8, color=TEXT)
+    ax.set_yticks(range(len(exps)))
+    ax.set_yticklabels([f"{e['name']} — {e['model']}" for e in reversed(exps)], fontsize=8, color=TEXT)
+    ax.set_xlim(0, 115)
+    ax.set_xlabel("accuracy (%)   ○ before   ● after", fontsize=8, color=TEXT2)
+    _style_axes(ax)
+    ax.yaxis.grid(False)
+    ax.xaxis.grid(True, color=GRID)
+    fig.tight_layout()
+    return _uri(fig)
+
+
+# --------------------------------------------------------------------------- page
+
+def build_report(roots: list[Path], out: Path) -> Path:
+    datasets = [A.load_dataset(r) for r in roots if (Path(r) / "manifest.json").exists()]
+    by = {d.name: d for d in datasets}
+    ov = A.overview(datasets)
+    tab = A.level_table(datasets)
+    exps = A.experiments(datasets)
+    recs = A.recommendations(datasets)
+    val = A.validation(datasets)
+    paid = [o for o in ov if not o["baseline"]]
+    total_cost = sum(o["cost"] for o in paid)
+    total_calls = sum(o["calls"] for o in paid)
+    ledger = Path(".cache/spend.json")
+    if ledger.exists():  # what was actually paid, pilots and re-runs included; cached answers are free
+        led = json.loads(ledger.read_text())
+        total_cost, total_calls = led.get("total_usd", total_cost), led.get("calls", total_calls)
+    n_tasks = sum(len(d.tasks) for d in datasets)
+    n_verified = sum(v["passed"] for v in val["datasets"])
+
+    P = [f"<!DOCTYPE html><html lang='en'><head><meta charset='utf-8'><meta name='viewport' content='width=device-width,initial-scale=1'>"
+         f"<title>Visual Task Factory — report</title><style>{CSS}</style></head><body class='viz-root'><main>"]
+    P.append("<header><h1>Visual Task Factory</h1><p class='sub'>Synthetic visual tasks with independently "
+             "verified answers, and what they reveal about two current multimodal models.</p></header>")
+    P.append("<nav>" + "".join(f"<a href='#{a}'>{t}</a>" for a, t in [
+        ("findings", "Key findings"), ("models", "Models"), ("profile", "Capability profile"),
+        ("breaking", "Breaking points"), ("experiments", "Controlled experiments"), ("errors", "Error types"),
+        ("recs", "Where to improve"), ("gallery", "Failures"), ("validation", "Validation"),
+        ("variation", "Variation"), ("method", "Method")]) + "</nav>")
+    P.append("<div class='tiles'>" + "".join(
+        f"<div class='tile'><div class='v'>{v}</div><div class='l'>{l}</div></div>" for v, l in [
+            (f"{n_tasks}", "tasks generated"), (f"{n_verified}/{n_tasks}", "passed every verification check"),
+            (f"{len({o['model'] for o in paid})}", "model settings evaluated"),
+            (f"{total_calls}", "paid API calls (all runs)"), (f"${total_cost:.2f}", "total API spend")]) + "</div>")
+
+    # ---- key findings (numbers computed from the data)
+    P.append("<section id='findings'><h2>Key findings</h2>")
+    F = []
+    main = {o["model"]: o for o in ov if o["dataset"] == "demo"}
+    stress = {o["model"]: o for o in ov if o["dataset"] == "stress"}
+    if "gpt-6-luna" in main and "gpt-6.1-terra" in main:
+        F.append(f"<b>The tasks separate the two models.</b> On the main set gpt-6.1-terra scores "
+                 f"{pct(main['gpt-6.1-terra']['acc'], 1)} and gpt-6-luna {pct(main['gpt-6-luna']['acc'], 1)}; "
+                 f"on the extreme stress set {pct(stress.get('gpt-6.1-terra', {}).get('acc'), 1)} vs "
+                 f"{pct(stress.get('gpt-6-luna', {}).get('acc'), 1)}.")
+    if "count_sweep" in by:
+        cc = A.count_curve(by["count_sweep"])
+        t = cc.get("gpt-6.1-terra")
+        tr = cc.get("gpt-6.1-terra + reasoning")
+        if t:
+            over = sum(o for *_, o, _ in t)
+            errs = sum(e for *_, e in t)
+            F.append("<b>The strong model's breaking point is counting.</b> gpt-6.1-terra counts perfectly up to 12 "
+                     "objects, then " + ", ".join(f"{b}: {pct(k / n)}" for b, k, n, _, _ in t if n and b in ("13–16", "17–20"))
+                     + f". {over} of its {errs} misses are over-counts.")
+        if tr:
+            F.append(f"<b>Reasoning removes it.</b> With reasoning on, gpt-6.1-terra counts "
+                     f"{pct(sum(k for _, k, *_ in tr) / sum(n for _, _, n, *_ in tr))} of the sweep correctly, "
+                     f"at about twice the cost per question.")
+    lr, cap = stress.get("gpt-6-luna + reasoning"), stress.get(A.CAPPED)
+    if lr and "gpt-6-luna" in stress:
+        F.append(f"<b>Reasoning lifts the efficient model too</b>: gpt-6-luna goes from "
+                 f"{pct(stress['gpt-6-luna']['acc'], 1)} to {pct(lr['acc'], 1)} on the stress set, close to "
+                 f"gpt-6.1-terra ({pct(stress.get('gpt-6.1-terra', {}).get('acc'), 1)}) at a fraction of the price"
+                 + (f", but only with room to think: with a 400-token output cap it scored {pct(cap['acc'], 1)} "
+                    f"because some answers were cut off mid-reasoning." if cap else "."))
+    weak = sorted(((k[1], v["gpt-6-luna"]["extreme"]) for k, v in tab.items()
+                   if v.get("gpt-6-luna", {}).get("extreme", [0, 0])[1] >= 3), key=lambda x: x[1][0] / x[1][1])[:3]
+    if weak:
+        F.append("<b>The efficient model still shows the classic 'blind' failures</b> on extreme settings: "
+                 + ", ".join(f"{s} {pct(k / n)}" for s, (k, n) in weak) + ".")
+    for e in exps:
+        if e["name"] == "Familiar object edited" and e["model"] == "gpt-6.1-terra":
+            F.append(f"<b>Memorised-answer bias is largely gone for generic objects.</b> On edited boards, dice, "
+                     f"traffic lights, stars and patterned grids gpt-6.1-terra scores {pct(e['b'])} "
+                     f"(familiar versions {pct(e['a'])}); gpt-6-luna {pct(next((x['b'] for x in exps if x['name'] == e['name'] and x['model'] == 'gpt-6-luna'), None))}.")
+        if e["name"] == "Lower image resolution":
+            F.append(f"<b>Resolution is not the bottleneck overall</b> ({pct(e['a'], 1)} → {pct(e['b'], 1)} at 512 px), "
+                     "but it hurts counting and length comparison (see Where to improve).")
+    P += [f"<p class='finding'>{f}</p>" for f in F]
+    P.append("<p class='muted'>Small samples: many subtype-level numbers rest on 3–12 tasks. Intervals are shown "
+             "where they matter; treat single-subtype differences under ~20 points as indicative.</p></section>")
+
+    # ---- models
+    P.append("<section id='models'><h2>Models and datasets</h2><p class='lead'>Accuracy with 95% Wilson intervals. "
+             "Baselines check the scorer: the oracle must be perfect, random guessing must sit near chance.</p>")
+    P.append(_figure(chart_overview(ov), "accuracy per model and dataset"))
+    P.append(_table(["dataset", "model", "answers", "accuracy", "95% interval", "chance", "cost"],
+                    [[o["dataset"], f"<span class='swatch' style='background:{A.color(o['model'])}'></span>{esc(o['model'])}",
+                      o["n"], pct(o["acc"], 1), f"{pct(o['lo'])}–{pct(o['hi'])}", pct(o["chance"], 1),
+                      f"${o['cost']:.4f}"] for o in ov], num={2, 3, 4, 5, 6}))
+    P.append("</section>")
+
+    # ---- capability profile heatmap
+    P.append("<section id='profile'><h2>Capability profile</h2><p class='lead'>Accuracy (%) by subtype and "
+             "difficulty, main set plus stress set. Small number = tasks in the cell.</p>")
+    head = "<tr><th rowspan=2>family · subtype</th>" + "".join(
+        f"<th colspan=4 style='text-align:center'><span class='swatch' style='background:{A.color(m)}'></span>{m}</th>"
+        for m in A.BASE_MODELS) + "</tr><tr>" + "".join(f"<th class='n'>{L}</th>" for _ in A.BASE_MODELS for L in A.LEVELS) + "</tr>"
+    body = ""
+    for key in sorted(tab):
+        body += f"<tr><td>{esc(key[0])} · {esc(key[1])}</td>"
+        for m in A.BASE_MODELS:
+            for L in A.LEVELS:
+                k, n = tab[key].get(m, {}).get(L, [0, 0])
+                body += _heat_cell(k, n)
+        body += "</tr>"
+    P.append(f"<table class='heat'>{head}{body}</table></section>")
+
+    # ---- breaking points
+    P.append("<section id='breaking'><h2>Breaking points</h2><p class='lead'>Accuracy as each family's "
+             f"difficulty dial is turned up. Dashed line = {pct(A.WEAK)}.</p>")
+    P.append(_figure(chart_levels(tab), "accuracy by difficulty for each subtype"))
+    if "count_sweep" in by:
+        cc = A.count_curve(by["count_sweep"])
+        P.append("<h3>Counting sweep</h3><p class='lead'>45 scenes of 5–20 target shapes among distractors.</p>")
+        P.append(_figure(chart_counting(cc), "counting accuracy by number of objects"))
+        P.append(_table(["model"] + [b for b, *_ in next(iter(cc.values()))] + ["over-counts / misses"],
+                        [[esc(m)] + [f"{pct(k / n)} <span class='muted'>({k}/{n})</span>" if n else "—" for _, k, n, _, _ in s]
+                         + [f"{sum(o for *_, o, _ in s)}/{sum(e for *_, e in s)}"] for m, s in cc.items()], num={1, 2, 3, 4, 5}))
+    P.append("</section>")
+
+    # ---- experiments
+    P.append("<section id='experiments'><h2>Controlled experiments</h2><p class='lead'>Each row changes one "
+             "thing and compares the same tasks before and after. 'Fixed' and 'broke' count individual tasks that flipped.</p>")
+    if exps:
+        P.append(_figure(chart_experiments(exps), "paired experiments"))
+        P.append(_table(["experiment", "question it answers", "model", "n", "before", "after", "change", "fixed", "broke", "note"],
+                        [[esc(e["name"]), esc(e["question"]), esc(e["model"]), e["n"],
+                          f"{pct(e['a'])} <span class='muted'>{esc(e['a_label'])}</span>",
+                          f"{pct(e['b'])} <span class='muted'>{esc(e['b_label'])}</span>",
+                          f"{100 * e['delta']:+.0f} pts", e["fixed"], e["broke"], esc(e["note"])] for e in exps],
+                        num={3, 6, 7, 8}))
+    P.append("</section>")
+
+    # ---- errors
+    models = [m for m in ["gpt-6-luna", "gpt-6.1-terra", "gpt-6-luna + reasoning", "gpt-6.1-terra + reasoning"]
+              if any(m in d.results for d in datasets)]
+    prof = A.error_profile(datasets, models)
+    types = sorted({t for c in prof.values() for t in c}, key=lambda t: -sum(c[t] for c in prof.values()))
+    P.append("<section id='errors'><h2>Error types</h2><p class='lead'>Every wrong answer is classified "
+             "automatically, because plausible wrong answers are known when a task is generated.</p>")
+    P.append(_table(["error type", "meaning"] + models,
+                    [[f"<code>{esc(t)}</code>", esc(A.ERROR_DESC.get(t, ""))] + [prof[m].get(t, 0) or "" for m in models]
+                     for t in types] + [["<b>total errors</b>", ""] + [f"<b>{sum(prof[m].values())}</b>" for m in models]],
+                    num=set(range(2, 2 + len(models)))))
+    P.append("</section>")
+
+    # ---- recommendations
+    P.append("<section id='recs'><h2>Where to improve</h2><p class='lead'>Generated from the results: each "
+             f"weakness is a subtype where a model falls below {pct(A.WEAK)} at some difficulty. "
+             "Diagnosis uses the error types and the paired experiments; fixes are only suggested when the data supports them.</p>")
+    for r in recs:
+        P.append(f"<div class='rec'><h4><span class='swatch' style='background:{A.color(r['model'])}'></span>"
+                 f"{esc(r['model'])} — {esc(r['family'])} · {esc(r['subtype'])}"
+                 f"<span class='tag'>breaks at {esc(r['breaking'])}</span><span class='tag'>worst {pct(r['worst'][0])} at {esc(r['worst'][1])}</span>"
+                 f"<span class='tag'>overall {pct(r['acc'])} of {r['n']}</span></h4>"
+                 + ("<b>Diagnosis</b><ul>" + "".join(f"<li>{d}</li>" for d in r["diagnosis"]) + "</ul>" if r["diagnosis"] else "")
+                 + "<b>What to do</b><ul>" + "".join(f"<li>{f}</li>" for f in r["fixes"]) + "</ul></div>")
+    P.append("</section>")
+
+    # ---- gallery
+    P.append("<section id='gallery'><h2>Failure examples</h2><p class='lead'>Real model answers on verified tasks.</p><div class='gallery'>")
+    seen, cards = set(), []
+    for d in sorted(datasets, key=lambda d: {"stress": 0, "count_sweep": 1}.get(d.name, 2)):
+        for m in ["gpt-6.1-terra", "gpt-6-luna"]:
+            for r in A.primary(d.results.get(m, [])):
+                key = (m, r["subtype"])
+                if r["correct"] or key in seen:
+                    continue
+                seen.add(key)
+                t = d.tasks[r["task_id"]]
+                cards.append(f"<div class='card'><img alt='' src='{_img_uri(d.root / t['image'])}'>"
+                             f"<p><b>Q:</b> {esc(t['questions'][0])}<br><b>Correct:</b> {esc(r['answer'])} · "
+                             f"<b>Model:</b> {esc(r['extracted'])}<br><span class='muted'>"
+                             f"<span class='swatch' style='background:{A.color(m)}'></span>{esc(m)} · {esc(r['error_type'])} · "
+                             f"{esc(r['difficulty'])}</span></p></div>")
+    P += cards[:18]
+    P.append("</div></section>")
+
+    # ---- validation
+    P.append("<section id='validation'><h2>Validation evidence</h2><p class='lead'>Why the answers can be trusted.</p>")
+    P.append(_table(["dataset", "images", "tasks", "passed all checks"],
+                    [[v["dataset"], v["images"], v["tasks"],
+                      f"<span class='{'ok' if v['passed'] == v['tasks'] else 'bad'}'>{v['passed']}/{v['tasks']}</span>"]
+                     for v in val["datasets"]], num={1, 2, 3}))
+    P.append("<h3>Checks</h3>")
+    P.append(_table(["check", "what it proves", "passed"],
+                    [[f"<code>{esc(k)}</code>", esc(A.check_desc(k)), f"{p}/{t}"]
+                     for k, (p, t) in sorted(val["checks"].items(), key=lambda kv: kv[0])], num={2}))
+    if val["rejected"]:
+        P.append("<h3>Rejected tasks</h3><p class='lead'>Tasks that failed a check are excluded from evaluation automatically.</p>")
+        P.append(_table(["dataset", "task", "reason"], [[r["dataset"], esc(r["id"]), esc(r["why"])] for r in val["rejected"]]))
+    if "demo" in by:
+        ct = A.corruption_test(by["demo"])
+        P.append("<h3>Do the checks catch wrong answers?</h3><p class='lead'>Every answer in the main set was "
+                 "deliberately corrupted (count +1, another label, flipped yes/no, value far off) and re-verified.</p>")
+        P.append(_table(["family", "corrupted tasks caught"], [[f, f"{c}/{n}"] for f, (c, n) in sorted(ct.items())], num={1}))
+    P.append("<h3>Scorer sanity baselines</h3>")
+    P.append(_table(["dataset", "oracle (must be 100%)", "random guessing", "chance", "majority answer"],
+                    [[b["dataset"], pct(b.get("oracle"), 1), pct(b.get("random"), 1), pct(b.get("chance"), 1),
+                      pct(b.get("majority"), 1)] for b in val["baselines"]], num={1, 2, 3, 4}))
+    P.append("</section>")
+
+    # ---- variation
+    if "demo" in by:
+        var = A.variation(by["demo"])
+        P.append("<section id='variation'><h2>Meaningful variation</h2><p class='lead'>Main set. Near-duplicate "
+                 "images are pairs from different items whose 256-bit perceptual hashes differ in 8 bits or fewer "
+                 "(renders of the same item, such as labels on/off or control vs edited, are compared on purpose and "
+                 "excluded). Answer spread is the normalised entropy of correct answers per question template "
+                 "(1 = perfectly spread); top answer share is how often, on average, a template's most common "
+                 "answer is the right one, which is the ceiling for a model that always guesses it. Unanswerable "
+                 "questions are left out of both. Counterfactual controls repeat on purpose: the familiar object "
+                 "is the same each time.</p>")
+        P.append(_table(["family", "tasks", "images", "unique images", "subtypes", "question templates",
+                         "look-alike pairs", "near-duplicates (same answer)", "mean hash distance (of 256)", "answer spread", "top answer share", "distinct dial values"],
+                        [[v["family"], v["tasks"], v["images"], v["unique_images"], v["subtypes"], v["templates"],
+                          f"{v['lookalike']} of {v['pairs']}", v["near_duplicates"], f"{v['mean_hash_distance']:.1f}",
+                          f"{v['answer_entropy']:.2f}", pct(v["top_answer_share"]), v["dial_values"]] for v in var],
+                        num=set(range(1, 12))))
+        P.append("</section>")
+
+    # ---- method
+    P.append("<section id='method'><h2>Method</h2>"
+             "<p><b>Generation.</b> Each task family is a plugin that draws images from seeded random parameters "
+             "(\"dials\") at a chosen difficulty, so the correct answer is known by construction. The same seed "
+             "always reproduces the same image byte for byte.</p>"
+             "<p><b>Verification.</b> Answers are recomputed by separate code, re-derived from the rendered SVG "
+             "(charts) or measured in the rendered PNG (shapes), and guarded against ambiguity: near-ties, "
+             "overlapping labels, gaps too small to see. Failing tasks are dropped before evaluation.</p>"
+             "<p><b>Evaluation.</b> Models receive the image and a question asking for <code>ANSWER: …</code>. "
+             "Replies are normalised (numbers, number words, label aliases, NONE) and scored with per-question "
+             "tolerances; wrong answers are matched against known distractors to classify the error. Responses "
+             "are cached and every paid call is checked against a hard budget.</p>"
+             "<p><b>Datasets.</b> " + "; ".join(f"<code>{esc(d.name)}</code>: {len(d.tasks)} tasks, difficulties "
+                                                  f"{', '.join(d.manifest.get('difficulties', ['easy', 'medium', 'hard']))}"
+                                                  for d in datasets) + ".</p></section>")
+    P.append("</main></body></html>")
+    out = Path(out)
     out.parent.mkdir(parents=True, exist_ok=True)
-    out.write_text("\n".join(parts))
+    out.write_text("\n".join(P))
     return out
