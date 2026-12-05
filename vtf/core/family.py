@@ -19,7 +19,8 @@ import numpy as np
 from vtf.core.task import Task
 
 REGISTRY: dict[str, type["TaskFamily"]] = {}
-DIFFICULTIES = ("easy", "medium", "hard")
+DIFFICULTIES = ("easy", "medium", "hard")  # default cycle; "extreme" exists for stress datasets
+ALL_LEVELS = ("easy", "medium", "hard", "extreme")
 
 
 def register(cls: type["TaskFamily"]) -> type["TaskFamily"]:
@@ -75,6 +76,7 @@ class Item:
     index: int
     seed: int
     difficulty: str
+    n_levels: int = 3  # length of the difficulty cycle; subtypes advance once per cycle
 
     @property
     def base_id(self) -> str:

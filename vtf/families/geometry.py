@@ -23,14 +23,14 @@ from vtf.verify import pixels as px
 
 SUBTYPES = ["intersections", "circles", "length", "inside"]
 
-INTER_SEGMENTS = {"easy": (2, 2), "medium": (3, 3), "hard": (4, 5)}
-INTER_SEP = {"easy": (50, 80), "medium": (25, 45), "hard": (10, 20)}  # px at the vertices
-CIRCLE_GAP = {"easy": (0.25, 0.5), "medium": (0.10, 0.25), "hard": (0.03, 0.10)}  # x diameter
-LENGTH_RATIO = {"easy": (1.40, 1.80), "medium": (1.15, 1.35), "hard": (1.04, 1.12)}
-INSIDE_DIST = {"easy": (35, 70), "medium": (12, 24), "hard": (8, 11)}  # px from boundary
+INTER_SEGMENTS = {"easy": (2, 2), "medium": (3, 3), "hard": (4, 5), "extreme": (6, 8)}
+INTER_SEP = {"easy": (50, 80), "medium": (25, 45), "hard": (10, 20), "extreme": (5, 9)}  # px at the vertices
+CIRCLE_GAP = {"easy": (0.25, 0.5), "medium": (0.10, 0.25), "hard": (0.03, 0.10), "extreme": (0.02, 0.04)}  # x diameter
+LENGTH_RATIO = {"easy": (1.40, 1.80), "medium": (1.15, 1.35), "hard": (1.04, 1.12), "extreme": (1.015, 1.035)}
+INSIDE_DIST = {"easy": (35, 70), "medium": (12, 24), "hard": (8, 11), "extreme": (7, 8.5)}  # px from boundary
 DOT_R = 4
-INSIDE_VERTS = {"easy": (5, 6), "medium": (8, 11), "hard": (16, 24)}
-INSIDE_RMIN = {"easy": 0.75, "medium": 0.45, "hard": 0.2}
+INSIDE_VERTS = {"easy": (5, 6), "medium": (8, 11), "hard": (16, 24), "extreme": (26, 34)}
+INSIDE_RMIN = {"easy": 0.75, "medium": 0.45, "hard": 0.2, "extreme": 0.15}
 
 
 # --------------------------------------------------------------------------- geometry helpers
@@ -94,8 +94,8 @@ class GeometryFamily(TaskFamily):
     def sample_dials(self, rng, item):
         diff = item.difficulty
         subs = self.config.get("subtypes", SUBTYPES)
-        sub = subs[(item.index // 3) % len(subs)]
-        d = {"subtype": sub, "line_px": 2 if (sub == "inside" and diff == "hard") else pick(rng, [2, 3, 4])}
+        sub = subs[(item.index // item.n_levels) % len(subs)]
+        d = {"subtype": sub, "line_px": 2 if (sub == "inside" and diff in ("hard", "extreme")) else pick(rng, [2, 3, 4])}
         if sub == "intersections":
             d["segments"] = randint(rng, *INTER_SEGMENTS[diff])
             d["min_sep"] = uniform(rng, *INTER_SEP[diff])
@@ -110,7 +110,7 @@ class GeometryFamily(TaskFamily):
         elif sub == "length":
             d["ratio"] = uniform(rng, *LENGTH_RATIO[diff])
             d["orientation"] = {"easy": "parallel", "medium": "random",
-                                "hard": pick(rng, ["perpendicular", "random"])}[diff]
+                                "hard": pick(rng, ["perpendicular", "random"])}["hard" if diff == "extreme" else diff]
             d["colors"] = list(pick(rng, cv.COLOR_PAIRS))
         else:
             d["n_verts"] = randint(rng, *INSIDE_VERTS[diff])

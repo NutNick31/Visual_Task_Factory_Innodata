@@ -44,14 +44,14 @@ TITLES = {
 Y_LABELS = ["Value", "Units", "Count", "Score", "Sales"]
 
 # Difficulty tables
-BAR_N = {"easy": (4, 5), "medium": (6, 8), "hard": (9, 12)}
-LINE_SERIES = {"easy": (1, 1), "medium": (2, 2), "hard": (3, 4)}
-LINE_POINTS = {"easy": (6, 6), "medium": (8, 10), "hard": (11, 12)}
-PIE_N = {"easy": (3, 4), "medium": (5, 6), "hard": (7, 8)}
+BAR_N = {"easy": (4, 5), "medium": (6, 8), "hard": (9, 12), "extreme": (13, 16)}
+LINE_SERIES = {"easy": (1, 1), "medium": (2, 2), "hard": (3, 4), "extreme": (4, 5)}
+LINE_POINTS = {"easy": (6, 6), "medium": (8, 10), "hard": (11, 12), "extreme": (12, 12)}
+PIE_N = {"easy": (3, 4), "medium": (5, 6), "hard": (7, 8), "extreme": (9, 10)}
 # Margin between the compared items, as a fraction of the axis (bar/line) or of 100% (pie)
-GAP = {"easy": (0.15, 0.30), "medium": (0.06, 0.15), "hard": (0.02, 0.06)}
-PIE_GAP = {"easy": (0.10, 0.25), "medium": (0.05, 0.10), "hard": (0.02, 0.05)}
-LINE_MIN_GAP = {"easy": 0.08, "medium": 0.04, "hard": 0.02}  # line data is natural, not constructed
+GAP = {"easy": (0.15, 0.30), "medium": (0.06, 0.15), "hard": (0.02, 0.06), "extreme": (0.008, 0.02)}
+PIE_GAP = {"easy": (0.10, 0.25), "medium": (0.05, 0.10), "hard": (0.02, 0.05), "extreme": (0.01, 0.02)}
+LINE_MIN_GAP = {"easy": 0.08, "medium": 0.04, "hard": 0.02, "extreme": 0.01}  # line data is natural, not constructed
 
 
 @dataclass
@@ -407,10 +407,11 @@ class ChartsFamily(TaskFamily):
     # ---- dials
     def sample_dials(self, rng, item):
         difficulty = item.difficulty
+        style = "hard" if difficulty == "extreme" else difficulty  # extreme = hard styling, tighter data dials
         subtypes = self.config.get("subtypes", ["bar", "line", "pie"])
         # Difficulty cycles every item; cycle subtypes every 3 items so each
         # subtype gets every difficulty in equal measure.
-        sub = subtypes[(item.index // 3) % len(subtypes)]
+        sub = subtypes[(item.index // item.n_levels) % len(subtypes)]
         d: dict[str, Any] = {
             "subtype": sub,
             "font": pick(rng, render.FONTS),
@@ -423,22 +424,22 @@ class ChartsFamily(TaskFamily):
             d["n"] = randint(rng, *BAR_N[difficulty])
             d["gap"] = uniform(rng, *GAP[difficulty])
             d["min_gap"] = GAP[difficulty][0]
-            d["orientation"] = "vertical" if difficulty == "easy" else pick(rng, ["vertical", "horizontal"])
-            d["rotation"] = {"easy": 0, "medium": pick(rng, [0, 30]), "hard": pick(rng, [30, 45, 60])}[difficulty]
+            d["orientation"] = "vertical" if style == "easy" else pick(rng, ["vertical", "horizontal"])
+            d["rotation"] = {"easy": 0, "medium": pick(rng, [0, 30]), "hard": pick(rng, [30, 45, 60])}[style]
             d["unit"] = pick(rng, [1, 1, 5, 10])
             d["multicolor"] = coin(rng, 0.4)
         elif sub == "line":
             d["n_series"] = randint(rng, *LINE_SERIES[difficulty])
             d["n_points"] = randint(rng, *LINE_POINTS[difficulty])
-            d["markers"] = {"easy": True, "medium": coin(rng), "hard": False}[difficulty]
-            d["similar_colors"] = difficulty == "hard" and coin(rng)
-            d["volatility"] = {"easy": 12.0, "medium": 10.0, "hard": 8.0}[difficulty]
+            d["markers"] = {"easy": True, "medium": coin(rng), "hard": False}[style]
+            d["similar_colors"] = difficulty in ("hard", "extreme") and coin(rng)
+            d["volatility"] = {"easy": 12.0, "medium": 10.0, "hard": 8.0}[style]
         else:
             d["n"] = randint(rng, *PIE_N[difficulty])
             d["gap"] = uniform(rng, *PIE_GAP[difficulty])
             d["min_gap"] = PIE_GAP[difficulty][0]
-            d["legend"] = {"easy": False, "medium": coin(rng), "hard": True}[difficulty]
-            d["similar_colors"] = difficulty == "hard"
+            d["legend"] = {"easy": False, "medium": coin(rng), "hard": True}[style]
+            d["similar_colors"] = difficulty in ("hard", "extreme")
             d["startangle"] = randint(rng, 0, 359)
         return d
 

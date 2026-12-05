@@ -38,9 +38,9 @@ def enabled_families(cfg: dict, only: list[str] | None = None) -> dict[str, dict
     return fams
 
 
-def item_for(family: str, index: int, master_seed: int) -> Item:
+def item_for(family: str, index: int, master_seed: int, levels=DIFFICULTIES) -> Item:
     return Item(family=family, index=index, seed=derive_seed(master_seed, family, index),
-                difficulty=DIFFICULTIES[index % len(DIFFICULTIES)])
+                difficulty=levels[index % len(levels)], n_levels=len(levels))
 
 
 def generate_item(fam, item: Item, ctx: Context) -> list[Task]:
@@ -58,8 +58,10 @@ def generate_item(fam, item: Item, ctx: Context) -> list[Task]:
 
 
 def generate_dataset(cfg: dict, out_dir: Path, only: list[str] | None = None,
-                     seed: int | None = None, images: int | None = None) -> list[Task]:
+                     seed: int | None = None, images: int | None = None,
+                     levels: list[str] | None = None) -> list[Task]:
     master = seed if seed is not None else int(cfg.get("dataset", {}).get("seed", 0))
+    levels = tuple(levels or cfg.get("dataset", {}).get("difficulties") or DIFFICULTIES)
     ctx = Context(root=Path(out_dir), render=cfg.get("render", {}))
     ctx.ensure()
     all_tasks: list[Task] = []
@@ -67,9 +69,9 @@ def generate_dataset(cfg: dict, out_dir: Path, only: list[str] | None = None,
         fam = get_family(name, fcfg)
         n = images if images is not None else int(fcfg.get("images", 30))
         for i in range(n):
-            all_tasks.extend(generate_item(fam, item_for(name, i, master), ctx))
+            all_tasks.extend(generate_item(fam, item_for(name, i, master, levels), ctx))
     save_tasks(all_tasks, Path(out_dir) / "tasks.jsonl")
-    manifest = {"seed": master, "families": list(enabled_families(cfg, only)),
+    manifest = {"seed": master, "difficulties": list(levels), "families": list(enabled_families(cfg, only)),
                 "num_tasks": len(all_tasks),
                 "num_images": len({t.image for t in all_tasks}),
                 "render": ctx.render, "family_config": enabled_families(cfg, only)}

@@ -37,7 +37,8 @@ def cmd_generate(args) -> int:
     if out.exists() and args.clean:
         shutil.rmtree(out)
     only = args.families.split(",") if args.families else None
-    tasks = generate_dataset(cfg, out, only=only, seed=args.seed, images=args.images)
+    levels = args.difficulties.split(",") if args.difficulties else None
+    tasks = generate_dataset(cfg, out, only=only, seed=args.seed, images=args.images, levels=levels)
     print(f"generated {len(tasks)} tasks from {len({t.image for t in tasks})} images -> {out}")
     return 0
 
@@ -139,6 +140,7 @@ def main(argv: list[str] | None = None) -> int:
     sp.add_argument("--seed", type=int)
     sp.add_argument("--images", type=int, help="images per family (overrides config)")
     sp.add_argument("--clean", action="store_true", help="delete the dataset directory first")
+    sp.add_argument("--difficulties", help="difficulty cycle, e.g. hard,extreme for a stress set")
     sp.set_defaults(fn=cmd_generate)
 
     sp = sub.add_parser("verify", help="verify answers, guards and determinism")

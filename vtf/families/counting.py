@@ -24,13 +24,13 @@ SUBTYPES = ["disjoint", "rings", "nested", "grid"]
 SHAPES = ["circle", "square", "triangle"]
 SHAPE_COLORS = ["red", "blue", "green", "orange", "purple"]
 
-DISJOINT_TARGET = {"easy": (2, 5), "medium": (5, 9), "hard": (9, 14)}
-DISJOINT_OTHER = {"easy": (0, 3), "medium": (3, 7), "hard": (6, 10)}
-DISJOINT_SIZE = {"easy": (40, 50), "medium": (30, 40), "hard": (24, 30)}
-RINGS_N = {"easy": (4, 5), "medium": (6, 8), "hard": (9, 13)}
-NESTED_N = {"easy": (2, 3), "medium": (4, 5), "hard": (6, 8)}
-NESTED_SPACING = {"easy": 40, "medium": 26, "hard": 14}
-GRID_N = {"easy": (4, 6), "medium": (8, 12), "hard": (13, 20)}
+DISJOINT_TARGET = {"easy": (2, 5), "medium": (5, 9), "hard": (9, 14), "extreme": (15, 20)}
+DISJOINT_OTHER = {"easy": (0, 3), "medium": (3, 7), "hard": (6, 10), "extreme": (10, 14)}
+DISJOINT_SIZE = {"easy": (40, 50), "medium": (30, 40), "hard": (24, 30), "extreme": (20, 23)}
+RINGS_N = {"easy": (4, 5), "medium": (6, 8), "hard": (9, 13), "extreme": (14, 16)}
+NESTED_N = {"easy": (2, 3), "medium": (4, 5), "hard": (6, 8), "extreme": (9, 12)}
+NESTED_SPACING = {"easy": 40, "medium": 26, "hard": 14, "extreme": 9}
+GRID_N = {"easy": (4, 6), "medium": (8, 12), "hard": (13, 20), "extreme": (21, 28)}
 RING_COLORS = ["#0081c8", "#000000", "#ee334e", "#fcb131", "#00a651", "#7a3db8", "#e07b00",
                "#3a8f8f", "#a05a2c"]
 
@@ -60,7 +60,7 @@ class CountingFamily(TaskFamily):
     def sample_dials(self, rng, item):
         diff = item.difficulty
         subs = self.config.get("subtypes", SUBTYPES)
-        sub = subs[(item.index // 3) % len(subs)]
+        sub = subs[(item.index // item.n_levels) % len(subs)]
         d = {"subtype": sub}
         if sub == "disjoint":
             d["n_target"] = randint(rng, *DISJOINT_TARGET[diff])
@@ -69,8 +69,8 @@ class CountingFamily(TaskFamily):
             d["ask_total"] = coin(rng, 0.25)
         elif sub == "rings":
             d["n"] = randint(rng, *RINGS_N[diff])
-            d["single_color"] = diff == "hard" or coin(rng, 0.3)
-            d["radius"] = 45 if d["n"] <= 6 else (36 if d["n"] <= 9 else 28)
+            d["single_color"] = diff in ("hard", "extreme") or coin(rng, 0.3)
+            d["radius"] = 45 if d["n"] <= 6 else (36 if d["n"] <= 9 else (28 if d["n"] <= 13 else 24))
             d["line_px"] = pick(rng, [3, 5])
         elif sub == "nested":
             d["n"] = randint(rng, *NESTED_N[diff])
@@ -122,7 +122,7 @@ class CountingFamily(TaskFamily):
             return [{"template": "counting.disjoint_total",
                      "questions": ["How many shapes are there in the image in total?",
                                    "Count all the shapes in this image."],
-                     "answer": Answer("count", len(placed), 0, None, [0, 30]), "geom": geom}]
+                     "answer": Answer("count", len(placed), 0, None, [0, 40]), "geom": geom}]
         distractors = {}
         if same_shape != n_target:
             distractors["counted_all_of_shape"] = same_shape
@@ -131,7 +131,7 @@ class CountingFamily(TaskFamily):
         return [{"template": "counting.disjoint",
                  "questions": [f"How many {t_color} {_plural(t_shape)} are in the image?",
                                f"Count the {t_color} {_plural(t_shape)}."],
-                 "answer": Answer("count", n_target, 0, None, [0, 30]),
+                 "answer": Answer("count", n_target, 0, None, [0, 40]),
                  "distractors": distractors, "geom": geom}]
 
     def _rings(self, rng, d, ax, W, H, ctx):
@@ -184,12 +184,12 @@ class CountingFamily(TaskFamily):
         geom = {"origin": [x0, y0], "cell": cell, "rows": R, "cols": C}
         rows = {"template": "counting.grid_rows",
                 "questions": ["How many rows does this grid have?", "Count the rows in the grid."],
-                "answer": Answer("count", R, 0, None, [1, 25]),
+                "answer": Answer("count", R, 0, None, [1, 32]),
                 "distractors": {"counted_lines": R + 1, **({"swapped_rows_cols": C} if C != R else {})},
                 "geom": geom}
         cols = {"template": "counting.grid_cols",
                 "questions": ["How many columns does this grid have?", "Count the columns in the grid."],
-                "answer": Answer("count", C, 0, None, [1, 25]),
+                "answer": Answer("count", C, 0, None, [1, 32]),
                 "distractors": {"counted_lines": C + 1, **({"swapped_rows_cols": R} if C != R else {})},
                 "geom": geom}
         return [rows, cols]

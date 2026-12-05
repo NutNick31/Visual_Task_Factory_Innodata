@@ -30,12 +30,12 @@ from vtf.verify import pixels as px
 
 SUBTYPES = ["board", "dice", "traffic", "star", "pattern"]
 
-BOARD_DELTA = {"easy": [-2, 2], "medium": [-1, 1], "hard": [-1, 1]}
-DICE_CF = {"easy": 9, "medium": 8, "hard": 7}
-TRAFFIC_CF = {"easy": [5], "medium": [2], "hard": [4]}
-STAR_CF = {"easy": [8], "medium": [7], "hard": [6, 4]}
-PATTERN_GRID = {"easy": 3, "medium": 4, "hard": 5}
-PATTERN_DELTA = {"easy": [-2, 2], "medium": [-1, 1], "hard": [-1, 1]}
+BOARD_DELTA = {"easy": [-2, 2], "medium": [-1, 1], "hard": [-1, 1], "extreme": [-1, 1]}
+DICE_CF = {"easy": 9, "medium": 8, "hard": 7, "extreme": 7}
+TRAFFIC_CF = {"easy": [5], "medium": [2], "hard": [4], "extreme": [4]}
+STAR_CF = {"easy": [8], "medium": [7], "hard": [6, 4], "extreme": [6, 4]}
+PATTERN_GRID = {"easy": 3, "medium": 4, "hard": 5, "extreme": 6}
+PATTERN_DELTA = {"easy": [-2, 2], "medium": [-1, 1], "hard": [-1, 1], "extreme": [-1, 1]}
 BOARD_COLORS = [("#769656", "#eeeed2"), ("#b58863", "#f0d9b5"), ("#222222", "#e8e8e8"),
                 ("#4b7399", "#eae9d2")]
 LIGHT_COLORS = ["#e3242b", "#f5c400", "#2db84d", "#2d7bd8", "#f08a00"]
@@ -69,7 +69,7 @@ class CounterfactualFamily(TaskFamily):
     def sample_dials(self, rng, item):
         diff = item.difficulty
         subs = self.config.get("subtypes", SUBTYPES)
-        sub = subs[(item.index // 3) % len(subs)]
+        sub = subs[(item.index // item.n_levels) % len(subs)]
         d = {"subtype": sub}
         if sub == "board":
             d["axis"] = pick(rng, ["rows", "cols"])

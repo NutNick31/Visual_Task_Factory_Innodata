@@ -35,7 +35,7 @@ def generic_checks(task: Task, root: Path) -> list[Check]:
     return checks
 
 
-def determinism_checks(tasks: list[Task], family_cfgs: dict, render_cfg: dict) -> dict[str, Check]:
+def determinism_checks(tasks: list[Task], family_cfgs: dict, render_cfg: dict, n_levels: int = 3) -> dict[str, Check]:
     """Regenerate each item from its seed and compare image hashes. Returns image -> Check."""
     by_item: dict[tuple, list[Task]] = defaultdict(list)
     for t in tasks:
@@ -46,7 +46,7 @@ def determinism_checks(tasks: list[Task], family_cfgs: dict, render_cfg: dict) -
         ctx.ensure()
         for (fam_name, idx, seed, diff), group in by_item.items():
             fam = get_family(fam_name, family_cfgs.get(fam_name, {}))
-            regen = generate_item(fam, Item(fam_name, idx, seed, diff), ctx)
+            regen = generate_item(fam, Item(fam_name, idx, seed, diff, n_levels), ctx)
             regen_hash = {t.image: t.image_sha256 for t in regen}
             regen_ids = {t.id for t in regen}
             for t in group:
@@ -60,7 +60,7 @@ def verify_dataset(root: Path, tasks: list[Task], manifest: dict, determinism: b
     fam_cfgs = manifest.get("family_config", {})
     families = {name: get_family(name, cfg) for name, cfg in fam_cfgs.items()}
     ctx = Context(root=root, render=manifest.get("render", {}))
-    det = determinism_checks(tasks, fam_cfgs, ctx.render) if determinism else {}
+    det = determinism_checks(tasks, fam_cfgs, ctx.render, len(manifest.get("difficulties", [1, 2, 3]))) if determinism else {}
     rows = []
     for t in tasks:
         fam = families.get(t.family) or get_family(t.family)
