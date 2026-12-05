@@ -666,6 +666,25 @@ class ChartsFamily(TaskFamily):
         return tasks
 
     # ---- verify
+    def _svg_check(self, task, ctx) -> Check:
+        """Re-derive the answer from shapes measured in the rendered SVG."""
+        from vtf.verify.svg_chart import chart_values
+
+        m = task.meta
+        try:
+            measured = chart_values(m["data"], task.subtype, ctx.root / task.svg)
+            r = recompute(task.template, measured, m["params"])
+        except Exception as e:  # noqa: BLE001
+            return Check("svg_rederived", False, f"error: {e}")
+        a = task.answer.value
+        if task.answer.type in ("number",):
+            tol = 1.0 if task.subtype == "pie" else 0.01 * m["data"].get("axis_max", 100)
+            ok = r is not None and abs(r - a) <= tol
+        else:
+            ok = r == a
+        shown = f"{r:.2f}" if isinstance(r, float) else repr(r)
+        return Check("svg_rederived", ok, f"from drawn shapes={shown} stored={a!r}")
+
     def verify(self, task, ctx):
         m = task.meta
         checks = []
@@ -680,6 +699,7 @@ class ChartsFamily(TaskFamily):
             checks.append(Check("margin_guard", m["margin"] >= m["min_margin"] - 1e-9,
                                 f"margin={m['margin']:.3f} min={m['min_margin']:.3f}"))
         checks.append(Check("no_text_overlap", not m["render"].get("overlap", False)))
+        checks.append(self._svg_check(task, ctx))
         if task.answer.type == "label":
             checks.append(Check("answer_in_choices", task.answer.value in (task.answer.choices or [])))
         if task.subtype == "pie":

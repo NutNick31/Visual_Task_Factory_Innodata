@@ -123,6 +123,8 @@ Output layout: `out/<dataset>/tasks.jsonl, images/, svg/, verification.jsonl, re
 
 ## 7. Roadmap
 
+**Status:** M1 done (5 Dec). M2 done (6 Dec): 4 families, 16 subtypes, 237/237 tasks verified; verifiers catch 100% of deliberately corrupted answers.
+
 | Phase | Time | Work | Checkpoint |
 |---|---|---|---|
 | 0 · Setup | 5 Dec 21:30–22:00 | Package, venv, config, structure | `vtf --help` runs |
