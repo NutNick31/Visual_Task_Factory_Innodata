@@ -19,6 +19,16 @@ families:
     subtypes: [bar, line, pie]
     labels_mode: paired     # paired | on | off  (paired renders each bar/pie chart with AND without printed values)
 
+  geometry:
+    enabled: true
+    images: 24              # subtypes: intersections, circles, length, inside
+  counting:
+    enabled: true
+    images: 24              # subtypes: disjoint, rings, nested, grid
+  counterfactual:
+    enabled: true
+    images: 15              # each item = control + counterfactual image; subtypes: board, dice, traffic, star, pattern
+
 eval:
   variants: [0]       # which question phrasings to ask (0, 1)
 

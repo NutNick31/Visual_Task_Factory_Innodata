@@ -87,6 +87,10 @@ class Check:
     passed: bool
     detail: str = ""
 
+    def __post_init__(self):
+        self.passed = bool(self.passed)  # numpy bools are not JSON-serializable
+        self.detail = str(self.detail)
+
 
 class TaskFamily(ABC):
     name: str = ""
