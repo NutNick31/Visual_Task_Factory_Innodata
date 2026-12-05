@@ -38,6 +38,10 @@ def cmd_generate(args) -> int:
         shutil.rmtree(out)
     only = args.families.split(",") if args.families else None
     levels = args.difficulties.split(",") if args.difficulties else None
+    if args.subtypes:
+        for name in (only or list((cfg.get("families") or {}))):
+            cfg.setdefault("families", {}).setdefault(name, {})
+            cfg["families"][name] = {**(cfg["families"][name] or {}), "subtypes": args.subtypes.split(",")}
     tasks = generate_dataset(cfg, out, only=only, seed=args.seed, images=args.images, levels=levels)
     print(f"generated {len(tasks)} tasks from {len({t.image for t in tasks})} images -> {out}")
     return 0
@@ -141,6 +145,7 @@ def main(argv: list[str] | None = None) -> int:
     sp.add_argument("--images", type=int, help="images per family (overrides config)")
     sp.add_argument("--clean", action="store_true", help="delete the dataset directory first")
     sp.add_argument("--difficulties", help="difficulty cycle, e.g. hard,extreme for a stress set")
+    sp.add_argument("--subtypes", help="restrict the selected families to these subtypes")
     sp.set_defaults(fn=cmd_generate)
 
     sp = sub.add_parser("verify", help="verify answers, guards and determinism")
