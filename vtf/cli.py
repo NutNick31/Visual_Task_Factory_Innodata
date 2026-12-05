@@ -77,11 +77,23 @@ def cmd_eval(args) -> int:
     if args.families:
         fams = set(args.families.split(","))
         tasks = [t for t in tasks if t.family in fams]
+    if args.sample:
+        from vtf.evaluate import stratified_sample
+
+        tasks = stratified_sample(tasks, args.sample)
     if args.limit:
         tasks = tasks[: args.limit]
     variants = [int(v) for v in args.variants.split(",")] if args.variants else cfg.get("eval", {}).get("variants", [0])
     model = make_model(args.model, cfg)
-    rows = evaluate(root, tasks, model, variants)
+    if not model.offline:
+        from vtf.scoring.score import build_prompt
+
+        est = sum(model.estimate(build_prompt(t, v)) for t in tasks for v in variants)
+        print(f"{model.name}: {len(tasks) * len(variants)} calls, estimated ${est:.4f} "
+              f"(spent so far ${model.budget.spent():.4f} of ${model.budget.max_usd:.2f} cap)")
+        if args.dry_run:
+            return 0
+    rows = evaluate(root, tasks, model, variants, workers=args.workers)
     s = summarize_results(rows)
     print(f"{model.name}: {s['n']} answers · accuracy {100 * s['accuracy']:.1f}% "
           f"(chance {100 * s['chance']:.1f}%) · cost ${s['cost_usd']:.4f}")
@@ -105,7 +117,8 @@ def cmd_run(args) -> int:
     rc = rc or cmd_verify(argparse.Namespace(**{**vars(args), "no_determinism": False}))
     for m in ("oracle", "random", "majority"):
         cmd_eval(argparse.Namespace(**{**vars(args), "model": m, "limit": None, "variants": None,
-                                       "include_unverified": False}))
+                                       "include_unverified": False, "sample": None, "workers": 1,
+                                       "dry_run": False}))
     return rc or cmd_report(args)
 
 
@@ -137,8 +150,11 @@ def main(argv: list[str] | None = None) -> int:
     ds(sp)
     sp.add_argument("--model", required=True, help="oracle | random | majority | openai:<model>")
     sp.add_argument("--families")
-    sp.add_argument("--limit", type=int)
+    sp.add_argument("--limit", type=int, help="first N tasks")
+    sp.add_argument("--sample", type=int, help="about N tasks, balanced across families/subtypes, pairs kept together")
     sp.add_argument("--variants", help="question phrasings to ask, e.g. 0,1")
+    sp.add_argument("--workers", type=int, default=6, help="parallel calls for API models")
+    sp.add_argument("--dry-run", action="store_true", help="only print the cost estimate")
     sp.add_argument("--include-unverified", action="store_true")
     sp.set_defaults(fn=cmd_eval)
 

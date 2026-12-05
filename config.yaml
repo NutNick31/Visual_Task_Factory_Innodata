@@ -21,16 +21,26 @@ families:
 
   geometry:
     enabled: true
-    images: 24              # subtypes: intersections, circles, length, inside
+    images: 48              # subtypes: intersections, circles, length, inside
   counting:
     enabled: true
-    images: 24              # subtypes: disjoint, rings, nested, grid
+    images: 48              # subtypes: disjoint, rings, nested, grid
   counterfactual:
     enabled: true
-    images: 15              # each item = control + counterfactual image; subtypes: board, dice, traffic, star, pattern
+    images: 30              # each item = control + counterfactual image; subtypes: board, dice, traffic, star, pattern
 
 eval:
   variants: [0]       # which question phrasings to ask (0, 1)
 
 budget:
-  max_usd: 1.0        # hard cap for paid model calls (Phase 3)
+  max_usd: 1.0        # hard cap across all paid runs (ledger in .cache/spend.json)
+
+models:
+  # USD per 1M tokens, standard tier. Checked against OpenAI's pricing pages on 2026-12-06.
+  pricing:
+    gpt-6-luna:    {input: 0.10, output: 0.50}
+    gpt-6.1-terra: {input: 1.00, output: 5.00}
+  defaults:
+    effort: none            # reasoning effort; "none" = answer directly
+    detail: auto            # image detail; auto = original size for these models
+    max_output_tokens: 400
