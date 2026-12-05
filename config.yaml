@@ -1,0 +1,26 @@
+# Visual Task Factory configuration
+
+dataset:
+  name: demo        # output goes to <out_dir>/<name>/
+  out_dir: out
+  seed: 2026        # master seed: same seed => identical dataset
+
+render:
+  dpi: 100
+  figsize: [6.4, 4.8]   # 640x480 px images
+
+# Task families are plugins (vtf/families/*.py). Toggle with `enabled`, or pass --families.
+families:
+  charts:
+    enabled: true
+    images: 30              # images per family (difficulty cycles easy/medium/hard)
+    questions_per_image: 3
+    unanswerable_rate: 0.2  # chance that one question per image asks about something absent
+    subtypes: [bar, line, pie]
+    labels_mode: paired     # paired | on | off  (paired renders each bar/pie chart with AND without printed values)
+
+eval:
+  variants: [0]       # which question phrasings to ask (0, 1)
+
+budget:
+  max_usd: 1.0        # hard cap for paid model calls (Phase 3)
