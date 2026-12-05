@@ -27,10 +27,10 @@ SHAPE_COLORS = ["red", "blue", "green", "orange", "purple"]
 DISJOINT_TARGET = {"easy": (2, 5), "medium": (5, 9), "hard": (9, 14)}
 DISJOINT_OTHER = {"easy": (0, 3), "medium": (3, 7), "hard": (6, 10)}
 DISJOINT_SIZE = {"easy": (40, 50), "medium": (30, 40), "hard": (24, 30)}
-RINGS_N = {"easy": (3, 4), "medium": (5, 6), "hard": (7, 9)}
+RINGS_N = {"easy": (4, 5), "medium": (6, 8), "hard": (9, 13)}
 NESTED_N = {"easy": (2, 3), "medium": (4, 5), "hard": (6, 8)}
 NESTED_SPACING = {"easy": 40, "medium": 26, "hard": 14}
-GRID_N = {"easy": (3, 5), "medium": (6, 8), "hard": (9, 12)}
+GRID_N = {"easy": (4, 6), "medium": (8, 12), "hard": (13, 20)}
 RING_COLORS = ["#0081c8", "#000000", "#ee334e", "#fcb131", "#00a651", "#7a3db8", "#e07b00",
                "#3a8f8f", "#a05a2c"]
 
@@ -70,7 +70,7 @@ class CountingFamily(TaskFamily):
         elif sub == "rings":
             d["n"] = randint(rng, *RINGS_N[diff])
             d["single_color"] = diff == "hard" or coin(rng, 0.3)
-            d["radius"] = 45 if d["n"] <= 6 else 36
+            d["radius"] = 45 if d["n"] <= 6 else (36 if d["n"] <= 9 else 28)
             d["line_px"] = pick(rng, [3, 5])
         elif sub == "nested":
             d["n"] = randint(rng, *NESTED_N[diff])
@@ -154,7 +154,7 @@ class CountingFamily(TaskFamily):
         distractors = {"familiar_five": 5} if n != 5 else {}
         return [{"template": "counting.rings",
                  "questions": ["How many circles are in the image?", "Count the circles in this image."],
-                 "answer": Answer("count", n, 0, None, [0, 12]), "distractors": distractors,
+                 "answer": Answer("count", n, 0, None, [0, 16]), "distractors": distractors,
                  "geom": {"centers": [list(c) for c in centers], "r": r, "colors": cols}}]
 
     def _nested(self, rng, d, ax, W, H, ctx):
@@ -184,12 +184,12 @@ class CountingFamily(TaskFamily):
         geom = {"origin": [x0, y0], "cell": cell, "rows": R, "cols": C}
         rows = {"template": "counting.grid_rows",
                 "questions": ["How many rows does this grid have?", "Count the rows in the grid."],
-                "answer": Answer("count", R, 0, None, [1, 15]),
+                "answer": Answer("count", R, 0, None, [1, 25]),
                 "distractors": {"counted_lines": R + 1, **({"swapped_rows_cols": C} if C != R else {})},
                 "geom": geom}
         cols = {"template": "counting.grid_cols",
                 "questions": ["How many columns does this grid have?", "Count the columns in the grid."],
-                "answer": Answer("count", C, 0, None, [1, 15]),
+                "answer": Answer("count", C, 0, None, [1, 25]),
                 "distractors": {"counted_lines": C + 1, **({"swapped_rows_cols": R} if C != R else {})},
                 "geom": geom}
         return [rows, cols]

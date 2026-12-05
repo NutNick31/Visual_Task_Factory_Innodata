@@ -27,10 +27,10 @@ INTER_SEGMENTS = {"easy": (2, 2), "medium": (3, 3), "hard": (4, 5)}
 INTER_SEP = {"easy": (50, 80), "medium": (25, 45), "hard": (10, 20)}  # px at the vertices
 CIRCLE_GAP = {"easy": (0.25, 0.5), "medium": (0.10, 0.25), "hard": (0.03, 0.10)}  # x diameter
 LENGTH_RATIO = {"easy": (1.40, 1.80), "medium": (1.15, 1.35), "hard": (1.04, 1.12)}
-INSIDE_DIST = {"easy": (35, 70), "medium": (16, 30), "hard": (9, 15)}  # px from boundary
+INSIDE_DIST = {"easy": (35, 70), "medium": (12, 24), "hard": (8, 11)}  # px from boundary
 DOT_R = 4
-INSIDE_VERTS = {"easy": (5, 6), "medium": (7, 9), "hard": (10, 14)}
-INSIDE_RMIN = {"easy": 0.75, "medium": 0.55, "hard": 0.35}
+INSIDE_VERTS = {"easy": (5, 6), "medium": (8, 11), "hard": (16, 24)}
+INSIDE_RMIN = {"easy": 0.75, "medium": 0.45, "hard": 0.2}
 
 
 # --------------------------------------------------------------------------- geometry helpers
@@ -95,7 +95,7 @@ class GeometryFamily(TaskFamily):
         diff = item.difficulty
         subs = self.config.get("subtypes", SUBTYPES)
         sub = subs[(item.index // 3) % len(subs)]
-        d = {"subtype": sub, "line_px": pick(rng, [2, 3, 4])}
+        d = {"subtype": sub, "line_px": 2 if (sub == "inside" and diff == "hard") else pick(rng, [2, 3, 4])}
         if sub == "intersections":
             d["segments"] = randint(rng, *INTER_SEGMENTS[diff])
             d["min_sep"] = uniform(rng, *INTER_SEP[diff])
