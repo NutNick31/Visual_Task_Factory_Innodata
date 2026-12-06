@@ -107,34 +107,80 @@ def acc(rows) -> float | None:
 
 
 # --------------------------------------------------------------------------- model naming
+# Any model name works. "openai:gpt-6-luna[effort=low,detail=auto]" is shown as "gpt-6-luna + reasoning";
+# the same model at a low image detail as "gpt-6-luna · low-res". Variants are compared with their base.
 
-CAPPED = "gpt-6-luna + reasoning (400-token cap)"
+PALETTE = ["#257de0", "#f47230", "#00b894", "#f2a600", "#6a4ce2", "#d6336c", "#0b7285", "#8f5b00"]
+GRAY = "#8a8a8a"
+_COLORS: dict[str, str] = {}
+REASONING, LOWRES = " + reasoning", " · low-res"
 
-MODEL_STYLE = [  # (match, display name, colour) - colour follows the entity, fixed order
-    ("openai:gpt-6.1-terra[effort=low", "gpt-6.1-terra + reasoning", "#00b894"),
-    ("openai:gpt-6-luna[effort=low,detail=auto]", CAPPED, "#8a8a8a"),  # same setting, 400-token output cap
-    ("openai:gpt-6-luna[effort=low", "gpt-6-luna + reasoning", "#f2a600"),
-    ("openai:gpt-6-luna[effort=none,detail=low", "gpt-6-luna · low-res", "#6a4ce2"),
-    ("openai:gpt-6.1-terra", "gpt-6.1-terra", "#f47230"),
-    ("openai:gpt-6-luna", "gpt-6-luna", "#257de0"),
-]
+
+def parse_name(model: str) -> tuple[str, str, dict]:
+    """'provider:model[k=v,...]' -> (provider, model, options)."""
+    base, _, opts = model.partition("[")
+    prov, _, mid = base.partition(":")
+    o = dict(kv.split("=", 1) for kv in opts.rstrip("]").split(",") if "=" in kv)
+    return prov, mid or prov, o
 
 
 def display(model: str) -> str:
-    for m, name, _ in MODEL_STYLE:
-        if model.startswith(m):
-            return name
-    return model
+    if model in BASELINES:
+        return model
+    _, mid, o = parse_name(model)
+    name = mid
+    if o.get("effort") not in (None, "", "none"):
+        name += REASONING
+    if o.get("detail") == "low":
+        name += LOWRES
+    return name
 
 
-def color(model_or_display: str) -> str:
-    for m, name, c in MODEL_STYLE:
-        if model_or_display.startswith(m) or model_or_display == name:
-            return c
-    return "#8a8a8a"
+def is_aux(name: str) -> bool:
+    return "token cap)" in name
 
 
-BASE_MODELS = ["gpt-6-luna", "gpt-6.1-terra"]
+def base_of(name: str) -> str:
+    return name.split(" (")[0].replace(REASONING, "").replace(LOWRES, "")
+
+
+def assign_colors(names) -> None:
+    """Colour follows the model, in a fixed order: base models first, then their variants."""
+    _COLORS.clear()
+    real = sorted({n for n in names if n not in BASELINES and not is_aux(n)},
+                  key=lambda n: (n != base_of(n), n))
+    for i, n in enumerate(real):
+        _COLORS[n] = PALETTE[i] if i < len(PALETTE) else GRAY
+
+
+def color(name: str) -> str:
+    return _COLORS.get(name, _COLORS.get(display(name), GRAY))
+
+
+BASE_MODELS: list[str] = []  # filled by set_models(): the plain models (no reasoning / low-res variant)
+
+
+def set_models(datasets) -> list[str]:
+    names = {n for d in datasets for n in d.results}
+    assign_colors(names)
+    BASE_MODELS[:] = sorted(n for n in names if n not in BASELINES and not is_aux(n) and base_of(n) == n)
+    return BASE_MODELS
+
+
+# Datasets play a role in the analysis by suite name.
+ROLES = {"standard": "main", "quick": "main", "demo": "main", "stress": "stress",
+         "counting": "counting", "count_sweep": "counting"}
+
+
+def role(ds) -> str:
+    return ROLES.get(ds.manifest.get("suite") or ds.name, "other")
+
+
+def by_role(datasets, r: str):
+    for d in datasets:
+        if role(d) == r:
+            return d
+    return None
 
 
 # --------------------------------------------------------------------------- loading
@@ -154,14 +200,21 @@ def load_dataset(root: Path) -> Dataset:
     manifest = json.loads((root / "manifest.json").read_text())
     tasks = {t["id"]: t for t in read_jsonl(root / "tasks.jsonl")}
     ds = Dataset(root.name, root, manifest, tasks, read_jsonl(root / "verification.jsonl"))
+    runs = defaultdict(list)
     for p in sorted((root / "results").glob("*.jsonl")):
         rows = read_jsonl(p)
         if rows:
-            name = display(rows[0]["model"])
             for r in rows:
                 t = tasks.get(r["task_id"], {})
                 r["family"] = t.get("family", r.get("family"))
-            ds.results[name] = rows
+            runs[display(rows[0]["model"])].append(rows)
+    for name, group in runs.items():
+        # the same setting run with several output-token caps: the largest cap keeps the name
+        group.sort(key=lambda rows: -int(parse_name(rows[0]["model"])[2].get("max_tokens", 400)))
+        ds.results[name] = group[0]
+        for rows in group[1:]:
+            cap = parse_name(rows[0]["model"])[2].get("max_tokens", 400)
+            ds.results[f"{name} ({cap}-token cap)"] = rows
     return ds
 
 
@@ -182,17 +235,17 @@ def overview(datasets: list[Dataset]) -> list[dict]:
             out.append({"dataset": ds.name, "model": name, "n": n, "acc": k / n if n else 0,
                         "lo": lo, "hi": hi, "chance": sum(r["chance"] for r in rows0) / max(1, n),
                         "cost": sum(r.get("cost_usd", 0) for r in rows), "calls": len(rows),
-                        "baseline": name in BASELINES, "aux": name == CAPPED})
+                        "baseline": name in BASELINES, "aux": is_aux(name)})
     return out
 
 
-def level_table(datasets: list[Dataset], models=BASE_MODELS) -> dict:
+def level_table(datasets: list[Dataset], models=None) -> dict:
     """(family, subtype) -> model -> level -> (k, n). Main + stress sets combined."""
     tab: dict = defaultdict(lambda: defaultdict(lambda: defaultdict(lambda: [0, 0])))
     for ds in datasets:
-        if ds.name == "count_sweep":
+        if role(ds) == "counting":
             continue
-        for m in models:
+        for m in models or BASE_MODELS:
             for r in primary(ds.results.get(m, [])):
                 cell = tab[(r["family"], r["subtype"])][m][r["difficulty"]]
                 cell[0] += int(r["correct"])
@@ -246,8 +299,7 @@ def _compare(name, question, model, a_label, b_label, pairs, note=""):
 
 def experiments(datasets: list[Dataset]) -> list[dict]:
     exps = []
-    by = {d.name: d for d in datasets}
-    demo, stress, sweep = by.get("demo"), by.get("stress"), by.get("count_sweep")
+    demo, stress = by_role(datasets, "main"), by_role(datasets, "stress")
 
     # Labels on vs off (same chart data, printed values removed)
     if demo:
@@ -295,34 +347,41 @@ def experiments(datasets: list[Dataset]) -> list[dict]:
                 exps.append(e)
 
     # Resolution
-    if demo and "gpt-6-luna · low-res" in demo.results:
-        a = _by_task(demo.results["gpt-6-luna"])
-        b = _by_task(demo.results["gpt-6-luna · low-res"])
-        pairs = [(a[k]["correct"], b[k]["correct"]) for k in b if k in a]
-        e = _compare("Lower image resolution", "Are failures caused by image resolution?",
-                     "gpt-6-luna", "full resolution", "low detail (512 px)", pairs)
-        if e:
-            exps.append(e)
+    for m in BASE_MODELS:
+        if demo and m + LOWRES in demo.results and m in demo.results:
+            a = _by_task(demo.results[m])
+            b = _by_task(demo.results[m + LOWRES])
+            pairs = [(a[k]["correct"], b[k]["correct"]) for k in b if k in a]
+            e = _compare("Lower image resolution", "Are failures caused by image resolution?",
+                         m, "full resolution", "low detail (512 px)", pairs)
+            if e:
+                exps.append(e)
 
     # Reasoning
-    for ds, base, reasoning in ((stress, "gpt-6-luna", "gpt-6-luna + reasoning"),
-                                (sweep, "gpt-6.1-terra", "gpt-6.1-terra + reasoning")):
-        if ds and reasoning in ds.results and base in ds.results:
+    for ds, base in [(d, m) for d in datasets for m in BASE_MODELS]:
+        reasoning = base + REASONING
+        if reasoning in ds.results and base in ds.results:
             a = _by_task(ds.results[base])
             b = _by_task(ds.results[reasoning])
             pairs = [(a[k]["correct"], b[k]["correct"]) for k in b if k in a]
             ca = sum(r["cost_usd"] for r in ds.results[base]) / max(1, len(ds.results[base]))
             cb = sum(r["cost_usd"] for r in ds.results[reasoning]) / max(1, len(ds.results[reasoning]))
+            capinfo = None
             note = f"{ds.name} set · cost per question ${ca:.5f} → ${cb:.5f} ({cb / ca:.1f}×)" if ca else ds.name
-            capped = ds.results.get(CAPPED) if base == "gpt-6-luna" else None
-            if capped:
-                cut = sum(1 for r in capped if not r["raw"].strip())
-                ccap = sum(r["correct"] for r in capped) / len(capped)
-                note += (f" · with a 400-token output cap {cut} of {len(capped)} answers were cut off mid-reasoning "
-                         f"and accuracy was {100 * ccap:.0f}%; the result shown uses a 2000-token cap")
+            for cname, capped in ds.results.items():
+                if is_aux(cname) and cname.startswith(reasoning + " ("):
+                    cap = cname.split("(")[1].split("-")[0]
+                    top = parse_name(ds.results[reasoning][0]["model"])[2].get("max_tokens", 400)
+                    cut = sum(1 for r in capped if not r["raw"].strip())
+                    ccap = sum(r["correct"] for r in capped) / len(capped)
+                    note += (f" · with a {cap}-token output cap {cut} of {len(capped)} answers were cut off "
+                             f"mid-reasoning and accuracy was {100 * ccap:.0f}%; the result shown uses a "
+                             f"{top}-token cap")
+                    capinfo = (int(cap), cut, len(capped), ccap)
             e = _compare("Reasoning turned on", "Does letting the model think fix perception errors?",
                          base, "direct answer", "reasoning (effort=low)", pairs, note=note)
             if e:
+                e["dataset"], e["capped"], e["cost_ratio"] = ds.name, capinfo, (cb / ca if ca else None)
                 exps.append(e)
     return exps
 
@@ -362,10 +421,10 @@ def error_profile(datasets: list[Dataset], models) -> dict:
 def recommendations(datasets: list[Dataset]) -> list[dict]:
     tab = level_table(datasets)
     reasoning = {m: subtype_deltas(datasets, m, f"{m} + reasoning") for m in BASE_MODELS}
-    lowres = subtype_deltas(datasets, "gpt-6-luna", "gpt-6-luna · low-res")
+    lowres = {m: subtype_deltas(datasets, m, m + LOWRES) for m in BASE_MODELS}
     exps = {(e["name"], e["model"]): e for e in experiments(datasets)}
-    by = {d.name: d for d in datasets}
-    sweep = count_curve(by["count_sweep"]) if "count_sweep" in by else {}
+    sw = by_role(datasets, "counting")
+    sweep = count_curve(sw) if sw else {}
     recs = []
     for (fam, sub), models in tab.items():
         for m in BASE_MODELS:
@@ -407,10 +466,9 @@ def recommendations(datasets: list[Dataset]) -> list[dict]:
                 elif abs(d) < 0.10 and rd[0] < 0.9:  # only meaningful when direct answers were failing
                     diag.append(f"Reasoning made little difference ({100 * rd[0]:.0f}% → {100 * rd[1]:.0f}%), "
                                 "so the limit is perceptual rather than a reasoning shortcut.")
-            if m == "gpt-6-luna":
-                ld = lowres.get((fam, sub))
-                if ld and ld[2] >= 3 and ld[0] - ld[1] >= 0.10:
-                    fixes.append(f"Send full-resolution images: low detail costs {100 * (ld[0] - ld[1]):.0f} points here.")
+            ld = lowres[m].get((fam, sub))
+            if ld and ld[2] >= 3 and ld[0] - ld[1] >= 0.10:
+                fixes.append(f"Send full-resolution images: low detail costs {100 * (ld[0] - ld[1]):.0f} points here.")
             if fam == "charts":
                 e = exps.get(("Printed values removed", m))
                 if e and e["a"] - e["b"] >= 0.10:

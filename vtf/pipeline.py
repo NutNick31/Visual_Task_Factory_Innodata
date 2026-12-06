@@ -12,13 +12,24 @@ from vtf.core.render import sha256_file
 from vtf.core.rng import derive_seed, make_rng
 from vtf.core.task import Task
 
-DEFAULT_CONFIG = Path(__file__).resolve().parent.parent / "config.yaml"
+DEFAULT_CONFIG = Path(__file__).resolve().parent / "default_config.yaml"
+LOCAL_CONFIGS = ("vtf.yaml", "config.yaml")
+
+
+def _merge(base: dict, over: dict) -> dict:
+    out = dict(base)
+    for k, v in (over or {}).items():
+        out[k] = _merge(out[k], v) if isinstance(v, dict) and isinstance(out.get(k), dict) else v
+    return out
 
 
 def load_config(path: str | Path | None = None) -> dict:
-    p = Path(path) if path else DEFAULT_CONFIG
-    with open(p) as f:
-        return yaml.safe_load(f) or {}
+    """Built-in defaults, overridden by --config <file> or a vtf.yaml/config.yaml in the working directory."""
+    cfg = yaml.safe_load(DEFAULT_CONFIG.read_text()) or {}
+    local = Path(path) if path else next((Path(n) for n in LOCAL_CONFIGS if Path(n).exists()), None)
+    if local is not None:
+        cfg = _merge(cfg, yaml.safe_load(local.read_text()) or {})
+    return cfg
 
 
 def enabled_families(cfg: dict, only: list[str] | None = None) -> dict[str, dict]:

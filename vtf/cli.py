@@ -1,4 +1,9 @@
-"""Command-line interface: vtf families | generate | verify | eval | report | run."""
+"""Command-line interface.
+
+  vtf test --model <provider>:<model> [--suite quick]    test any vision model end to end
+  vtf suites | providers | families                     what is available
+  vtf generate | verify | eval | report | run           the individual steps
+"""
 
 from __future__ import annotations
 
@@ -7,12 +12,25 @@ import json
 import sys
 from pathlib import Path
 
+from vtf import __version__
+
 
 def _dataset_dir(args, cfg) -> Path:
     if getattr(args, "dataset", None):
         return Path(args.dataset)
     d = cfg.get("dataset", {})
-    return Path(d.get("out_dir", "out")) / d.get("name", "demo")
+    return Path(d.get("out_dir", "vtf_out")) / d.get("name", "standard")
+
+
+def _config(args) -> dict:
+    """Config file + command-line overrides (API key, budget, prices, output folder)."""
+    from vtf.pipeline import load_config
+    from vtf.suites import configure
+
+    return configure(load_config(args.config), api_key=getattr(args, "api_key", None),
+                     max_usd=getattr(args, "max_usd", None), max_calls=getattr(args, "max_calls", None),
+                     price_in=getattr(args, "price_in", None), price_out=getattr(args, "price_out", None),
+                     out_dir=getattr(args, "out_dir", None))
 
 
 def cmd_families(args) -> int:
@@ -68,9 +86,10 @@ def cmd_eval(args) -> int:
     from vtf.evaluate import evaluate, summarize_results
     from vtf.models.base import make_model
     from vtf.pipeline import load_config, load_tasks
+    from vtf.suites import with_price
     from vtf.verify.runner import passed_ids
 
-    cfg = load_config(args.config)
+    cfg = _config(args)
     root = _dataset_dir(args, cfg)
     tasks = load_tasks(root / "tasks.jsonl")
     ok = passed_ids(root)
@@ -89,13 +108,9 @@ def cmd_eval(args) -> int:
     if args.limit:
         tasks = tasks[: args.limit]
     variants = [int(v) for v in args.variants.split(",")] if args.variants else cfg.get("eval", {}).get("variants", [0])
-    model = make_model(args.model, cfg)
+    model = make_model(with_price(args.model, cfg), cfg)
     if not model.offline:
-        from vtf.scoring.score import build_prompt
-
-        est = sum(model.estimate(build_prompt(t, v)) for t in tasks for v in variants)
-        print(f"{model.name}: {len(tasks) * len(variants)} calls, estimated ${est:.4f} "
-              f"(spent so far ${model.budget.spent():.4f} of ${model.budget.max_usd:.2f} cap)")
+        print(_estimate_line(model, tasks, variants))
         if args.dry_run:
             return 0
     rows = evaluate(root, tasks, model, variants, workers=args.workers)
@@ -105,20 +120,97 @@ def cmd_eval(args) -> int:
     return 0
 
 
-def cmd_report(args) -> int:
+def _estimate_line(model, tasks, variants) -> str:
+    from vtf.suites import estimate
+
+    n = len(tasks) * len(variants)
+    if getattr(model, "price_known", True):
+        return (f"{model.name}: {n} calls, estimated ${estimate(model, tasks, variants):.4f} "
+                f"(spent so far ${model.budget.spent():.4f} of ${model.budget.max_usd:.2f} cap)")
+    return (f"{model.name}: {n} calls; price unknown, so no USD estimate or cap (pass --price-in/--price-out). "
+            f"Capped at {model.max_calls} calls.")
+
+
+def cmd_test(args) -> int:
+    """Test any model end to end: suite -> verify -> ask -> score -> report."""
+    from vtf.models.base import make_model
+    from vtf.pipeline import load_tasks
+    from vtf.suites import ensure_suite, test_model, with_price
+    from vtf.verify.runner import passed_ids
+
+    cfg = _config(args)
+    variants = [int(v) for v in args.variants.split(",")] if args.variants else None
+    root = ensure_suite(cfg, args.suite)
+    ok = passed_ids(root)
+    tasks = [t for t in load_tasks(root / "tasks.jsonl") if ok is None or t.id in ok]
+    for spec in args.model:
+        try:
+            model = make_model(with_price(spec, cfg), cfg)
+        except ValueError as e:
+            print(f"error: {e}")
+            return 2
+        if not model.offline:
+            print(_estimate_line(model, tasks, variants or cfg.get("eval", {}).get("variants", [0])))
+            if getattr(model, "needs_key", False) and not model.api_key:
+                print(f"error: {model._missing_key()}")
+                return 2
+            if args.dry_run:
+                continue
+            if not args.yes and sys.stdin.isatty():
+                if input("continue? [y/N] ").strip().lower() not in ("y", "yes"):
+                    print("cancelled")
+                    continue
+        if args.dry_run:
+            continue
+        result = test_model(spec, suite=args.suite, config=cfg, workers=args.workers, variants=variants,
+                            report=not args.no_report)
+        print(result)
+    return 0
+
+
+def cmd_suites(args) -> int:
     from vtf.pipeline import load_config
-    from vtf.report.build import build_report
 
     cfg = load_config(args.config)
+    for name, spec in (cfg.get("suites") or {}).items():
+        print(f"{name:10} {spec.get('description', '')}")
+    return 0
+
+
+def cmd_providers(args) -> int:
+    from vtf.models.providers import PROVIDERS
+
+    rows = [("openai", "OPENAI_API_KEY", "OpenAI Responses API", "openai:gpt-6-luna")]
+    for name, cls in sorted(PROVIDERS.items()):
+        doc = (cls.__doc__ or "").strip().splitlines()[0]
+        example = {"compat": "compat:<model>?base_url=http://host:port/v1", "anthropic": "anthropic:<model>",
+                   "gemini": "gemini:<model>", "litellm": "litellm:<provider>/<model>",
+                   "openrouter": "openrouter:<vendor>/<model>"}.get(name, f"{name}:<model>")
+        rows.append((name, cls.key_env or "-", doc, example))
+    print(f"{'provider':11} {'key variable':20} {'example spec':42} about")
+    for name, env, doc, ex in rows:
+        print(f"{name:11} {env:20} {ex:42} {doc}")
+    print("\noptions after '?': effort=low|medium|high  detail=low|high  max_tokens=N  "
+          "price_in=X&price_out=Y  base_url=URL  key_env=NAME")
+    return 0
+
+
+def cmd_report(args) -> int:
+    from vtf.report.build import build_report
+
+    cfg = _config(args)
     if getattr(args, "datasets", None):
         roots = [Path(p) for p in args.datasets.split(",")]
     elif getattr(args, "dataset", None):
         roots = [Path(args.dataset)]
     else:  # every dataset under the output directory
-        base = Path(cfg.get("dataset", {}).get("out_dir", "out"))
+        base = Path(cfg.get("dataset", {}).get("out_dir", "vtf_out"))
         roots = sorted(p.parent for p in base.glob("*/manifest.json"))
     out = Path(args.out) if getattr(args, "out", None) else roots[0].parent / "report" / "index.html"
-    out = build_report(roots, out)
+    if not roots:
+        print("no datasets found: run `vtf test --model ...` or `vtf generate` first")
+        return 1
+    out = build_report(roots, out, cfg.get("cache_dir", ".cache"))
     print(f"report -> {out}")
     return 0
 
@@ -136,15 +228,42 @@ def cmd_run(args) -> int:
 
 
 def main(argv: list[str] | None = None) -> int:
-    p = argparse.ArgumentParser(prog="vtf", description="Visual Task Factory")
-    p.add_argument("--config", help="config file (default: config.yaml)")
+    p = argparse.ArgumentParser(prog="vtf", description="Visual Task Factory: verified visual tasks for testing "
+                                "multimodal models. Start with: vtf test --model <provider>:<model>")
+    p.add_argument("--version", action="version", version=f"vtf {__version__}")
+    p.add_argument("--config", help="config file (default: ./vtf.yaml or ./config.yaml over built-in defaults)")
     sub = p.add_subparsers(dest="cmd", required=True)
+
+    def paid(sp):
+        sp.add_argument("--api-key", help="API key (default: the provider's environment variable or .env)")
+        sp.add_argument("--max-usd", type=float, help="spending cap across runs (default: budget.max_usd = 1.0)")
+        sp.add_argument("--max-calls", type=int, help="call cap for models with unknown price (default 1000)")
+        sp.add_argument("--price-in", type=float, help="USD per 1M input tokens, for estimates and the USD cap")
+        sp.add_argument("--price-out", type=float, help="USD per 1M output tokens")
+
+    sp = sub.add_parser("test", help="test a vision model end to end (suite, verify, ask, score, report)")
+    sp.add_argument("--model", required=True, action="append",
+                    help="<provider>:<model>[?options], repeatable; see `vtf providers`")
+    sp.add_argument("--suite", default="quick", help="quick | standard | stress | counting (see `vtf suites`)")
+    sp.add_argument("--out-dir", help="where suites and the report go (default: vtf_out)")
+    paid(sp)
+    sp.add_argument("--variants", help="question phrasings to ask, e.g. 0,1")
+    sp.add_argument("--workers", type=int, default=6, help="parallel API calls")
+    sp.add_argument("--dry-run", action="store_true", help="only show the cost estimate")
+    sp.add_argument("--yes", "-y", action="store_true", help="do not ask before paid calls")
+    sp.add_argument("--no-report", action="store_true")
+    sp.set_defaults(fn=cmd_test)
+
+    sp = sub.add_parser("suites", help="list ready-made test suites")
+    sp.set_defaults(fn=cmd_suites)
+    sp = sub.add_parser("providers", help="list supported model providers and their key variables")
+    sp.set_defaults(fn=cmd_providers)
 
     sp = sub.add_parser("families", help="list task families")
     sp.set_defaults(fn=cmd_families)
 
     def ds(sp):
-        sp.add_argument("--dataset", help="dataset directory (default: out/<dataset.name>)")
+        sp.add_argument("--dataset", help="dataset directory (default: <out_dir>/<dataset.name>)")
 
     sp = sub.add_parser("generate", help="generate images and tasks")
     ds(sp)
@@ -163,7 +282,8 @@ def main(argv: list[str] | None = None) -> int:
 
     sp = sub.add_parser("eval", help="evaluate a model")
     ds(sp)
-    sp.add_argument("--model", required=True, help="oracle | random | majority | openai:<model>")
+    sp.add_argument("--model", required=True, help="<provider>:<model> (see `vtf providers`) | oracle | random | majority")
+    paid(sp)
     sp.add_argument("--families")
     sp.add_argument("--limit", type=int, help="first N tasks")
     sp.add_argument("--sample", type=int, help="about N tasks, balanced across families/subtypes, pairs kept together")

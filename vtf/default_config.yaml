@@ -1,0 +1,71 @@
+# Visual Task Factory - built-in defaults.
+# A vtf.yaml (or config.yaml) in the working directory, or --config <file>, overrides any key here.
+
+dataset:
+  name: standard      # dataset used by generate/verify/eval when --dataset is not given
+  out_dir: vtf_out    # datasets and reports go under this folder
+  seed: 2026          # master seed: same seed => byte-identical dataset on any machine
+
+cache_dir: .vtf_cache # model responses + spending ledger (a repeated question is free)
+
+render:
+  dpi: 100
+  figsize: [6.4, 4.8]   # 640x480 px images
+
+# Task families are plugins (vtf/families/*.py). Toggle with `enabled`, or pass --families.
+families:
+  charts:
+    enabled: true
+    images: 30              # images per family (difficulty cycles easy/medium/hard)
+    questions_per_image: 3
+    unanswerable_rate: 0.2  # chance that one question per image asks about something absent
+    subtypes: [bar, line, pie]
+    labels_mode: paired     # paired | on | off  (paired renders each chart with AND without printed values)
+  geometry:
+    enabled: true
+    images: 48              # subtypes: intersections, circles, length, inside
+  counting:
+    enabled: true
+    images: 48              # subtypes: disjoint, rings, nested, grid
+  counterfactual:
+    enabled: true
+    images: 30              # each item = control + edited image; subtypes: board, dice, traffic, star, pattern
+
+# Ready-made test suites for `vtf test`. All use the master seed, so everyone gets identical tasks
+# and results are comparable across people and models. `quick` is the first part of `standard`.
+suites:
+  quick:
+    description: every subtype at every difficulty once; a fast first look
+    images: {charts: 9, geometry: 12, counting: 12, counterfactual: 15}
+    difficulties: [easy, medium, hard]
+  standard:
+    description: the main benchmark (easy, medium, hard)
+    difficulties: [easy, medium, hard]
+  stress:
+    description: every family at extreme settings, to find where strong models break
+    images: 20
+    difficulties: [extreme]
+  counting:
+    description: counting 5-20 objects among distractors, to locate the counting limit
+    families: [counting]
+    subtypes: {counting: [disjoint]}
+    images: 45
+    difficulties: [medium, hard, extreme]
+
+eval:
+  variants: [0]       # which question phrasings to ask (0, 1)
+
+budget:
+  max_usd: 1.0        # hard cap across all paid runs (ledger in <cache_dir>/spend.json)
+  max_calls: 1000     # cap on calls to models whose price is unknown (no USD cap possible)
+
+models:
+  # USD per 1M tokens. Only prices we have checked are listed; for any other model pass
+  # --price-in/--price-out (or add it here) to get cost estimates and a USD cap.
+  pricing:
+    gpt-6-luna:    {input: 0.10, output: 0.50}
+    gpt-6.1-terra: {input: 1.00, output: 5.00}
+  defaults:
+    effort: none            # reasoning effort; "none" = answer directly
+    detail: auto            # image detail (OpenAI); auto = original size
+    max_output_tokens: 400  # raise for reasoning models, e.g. ?max_tokens=2000

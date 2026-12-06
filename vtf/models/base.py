@@ -30,10 +30,16 @@ class Model(ABC):
         ...
 
 
-def make_model(spec: str, config: dict | None = None) -> Model:
-    """Model from a spec string: 'oracle', 'random', 'majority', later 'openai:<model>'."""
+def make_model(spec, config: dict | None = None) -> Model:
+    """Model from a spec string, e.g. 'openai:gpt-6-luna', 'anthropic:<model>?effort=low',
+    'openrouter:<vendor>/<model>', 'ollama:<model>', 'compat:<model>?base_url=...', or the offline
+    baselines 'oracle', 'random', 'majority'. A Python function fn(image_path, prompt) -> str also works."""
     from vtf.models import offline
 
+    if callable(spec) and not isinstance(spec, str):
+        from vtf.models.providers import CallableModel
+
+        return CallableModel(spec)
     kind, _, arg = spec.partition(":")
     if kind == "oracle":
         return offline.OracleModel()
@@ -42,7 +48,13 @@ def make_model(spec: str, config: dict | None = None) -> Model:
     if kind == "majority":
         return offline.MajorityModel()
     if kind == "openai":
-        from vtf.models.openai_model import OpenAIModel  # added in Phase 3
+        from vtf.models.openai_model import OpenAIModel
 
         return OpenAIModel(arg, config or {})
-    raise ValueError(f"unknown model spec '{spec}'")
+    from vtf.models.providers import PROVIDERS
+
+    if kind in PROVIDERS and arg:
+        return PROVIDERS[kind](arg, config or {})
+    known = ", ".join(["openai"] + sorted(PROVIDERS))
+    raise ValueError(f"unknown model spec '{spec}'. Use <provider>:<model> with provider one of: {known}; "
+                     "or oracle | random | majority")

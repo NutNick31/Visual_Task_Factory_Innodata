@@ -101,11 +101,16 @@ def _figure(src: str, alt: str) -> str:
     return f"<figure><img alt='{alt}' src='{src}'></figure>" if src else ""
 
 
+TITLES = {"quick": "Quick set (easy · medium · hard)", "main": "Main set (easy · medium · hard)", "stress": "Stress set (extreme)", "counting": "Counting sweep"}
+ROLE_OF: dict[str, str] = {}  # dataset name -> role, filled by build_report
+
+
 def chart_overview(ov):
-    dsets = [d for d in ("demo", "stress", "count_sweep") if any(o["dataset"] == d and not o["baseline"] for o in ov)]
+    names = list(dict.fromkeys(o["dataset"] for o in ov))
+    dsets = [d for d in names if any(o["dataset"] == d and not o["baseline"] for o in ov)]
     if not dsets:
         return ""
-    titles = {"demo": "Main set (easy · medium · hard)", "stress": "Stress set (extreme)", "count_sweep": "Counting sweep"}
+    titles = {d: TITLES.get(d) or TITLES.get(ROLE_OF.get(d), d) for d in dsets}
     fig, axes = plt.subplots(1, len(dsets), figsize=(3.7 * len(dsets), 2.6), sharex=True)
     axes = [axes] if len(dsets) == 1 else axes
     for ax, d in zip(axes, dsets):
@@ -208,9 +213,12 @@ def chart_experiments(exps):
 
 # --------------------------------------------------------------------------- page
 
-def build_report(roots: list[Path], out: Path) -> Path:
+def build_report(roots: list[Path], out: Path, cache_dir: Path | str = ".cache") -> Path:
     datasets = [A.load_dataset(r) for r in roots if (Path(r) / "manifest.json").exists()]
-    by = {d.name: d for d in datasets}
+    datasets.sort(key=lambda d: (["main", "stress", "counting", "other"].index(A.role(d)), d.name != "standard", d.name))
+    A.set_models(datasets)
+    ROLE_OF.clear()
+    ROLE_OF.update({d.name: A.role(d) for d in datasets})
     ov = A.overview(datasets)
     tab = A.level_table(datasets)
     exps = A.experiments(datasets)
@@ -219,7 +227,7 @@ def build_report(roots: list[Path], out: Path) -> Path:
     paid = [o for o in ov if not o["baseline"]]
     total_cost = sum(o["cost"] for o in paid)
     total_calls = sum(o["calls"] for o in paid)
-    ledger = Path(".cache/spend.json")
+    ledger = Path(cache_dir) / "spend.json"
     if ledger.exists():  # what was actually paid, pilots and re-runs included; cached answers are free
         led = json.loads(ledger.read_text())
         total_cost, total_calls = led.get("total_usd", total_cost), led.get("calls", total_calls)
@@ -241,50 +249,66 @@ def build_report(roots: list[Path], out: Path) -> Path:
             (f"{len({o['model'] for o in paid})}", "model settings evaluated"),
             (f"{total_calls}", "paid API calls (all runs)"), (f"${total_cost:.2f}", "total API spend")]) + "</div>")
 
-    # ---- key findings (numbers computed from the data)
+    # ---- key findings (numbers computed from the data, for whichever models were tested)
     P.append("<section id='findings'><h2>Key findings</h2>")
     F = []
-    main = {o["model"]: o for o in ov if o["dataset"] == "demo"}
-    stress = {o["model"]: o for o in ov if o["dataset"] == "stress"}
-    if "gpt-6-luna" in main and "gpt-6.1-terra" in main:
-        F.append(f"<b>The tasks separate the two models.</b> On the main set gpt-6.1-terra scores "
-                 f"{pct(main['gpt-6.1-terra']['acc'], 1)} and gpt-6-luna {pct(main['gpt-6-luna']['acc'], 1)}; "
-                 f"on the extreme stress set {pct(stress.get('gpt-6.1-terra', {}).get('acc'), 1)} vs "
-                 f"{pct(stress.get('gpt-6-luna', {}).get('acc'), 1)}.")
-    if "count_sweep" in by:
-        cc = A.count_curve(by["count_sweep"])
-        t = cc.get("gpt-6.1-terra")
-        tr = cc.get("gpt-6.1-terra + reasoning")
-        if t:
-            over = sum(o for *_, o, _ in t)
-            errs = sum(e for *_, e in t)
-            F.append("<b>The strong model's breaking point is counting.</b> gpt-6.1-terra counts perfectly up to 12 "
-                     "objects, then " + ", ".join(f"{b}: {pct(k / n)}" for b, k, n, _, _ in t if n and b in ("13–16", "17–20"))
-                     + f". {over} of its {errs} misses are over-counts.")
-        if tr:
-            F.append(f"<b>Reasoning removes it.</b> With reasoning on, gpt-6.1-terra counts "
-                     f"{pct(sum(k for _, k, *_ in tr) / sum(n for _, _, n, *_ in tr))} of the sweep correctly, "
-                     f"at about twice the cost per question.")
-    lr, cap = stress.get("gpt-6-luna + reasoning"), stress.get(A.CAPPED)
-    if lr and "gpt-6-luna" in stress:
-        F.append(f"<b>Reasoning lifts the efficient model too</b>: gpt-6-luna goes from "
-                 f"{pct(stress['gpt-6-luna']['acc'], 1)} to {pct(lr['acc'], 1)} on the stress set, close to "
-                 f"gpt-6.1-terra ({pct(stress.get('gpt-6.1-terra', {}).get('acc'), 1)}) at a fraction of the price"
-                 + (f", but only with room to think: with a 400-token output cap it scored {pct(cap['acc'], 1)} "
-                    f"because some answers were cut off mid-reasoning." if cap else "."))
-    weak = sorted(((k[1], v["gpt-6-luna"]["extreme"]) for k, v in tab.items()
-                   if v.get("gpt-6-luna", {}).get("extreme", [0, 0])[1] >= 3), key=lambda x: x[1][0] / x[1][1])[:3]
-    if weak:
-        F.append("<b>The efficient model still shows the classic 'blind' failures</b> on extreme settings: "
-                 + ", ".join(f"{s} {pct(k / n)}" for s, (k, n) in weak) + ".")
+    main_ds, stress_ds, sweep_ds = (A.by_role(datasets, r) for r in ("main", "stress", "counting"))
+    main = {o["model"]: o for o in ov if main_ds and o["dataset"] == main_ds.name}
+    stress = {o["model"]: o for o in ov if stress_ds and o["dataset"] == stress_ds.name}
+    ranked = sorted(A.BASE_MODELS, key=lambda m: -(main.get(m) or stress.get(m) or {"acc": 0})["acc"])
+
+    def scores(group):
+        return ", ".join(f"{esc(m)} {pct(group[m]['acc'], 1)}" for m in ranked if m in group)
+    if main or stress:
+        head = "The tasks separate the models." if len(ranked) > 1 else f"Overall accuracy of {esc(ranked[0])}." if ranked else ""
+        parts = ([f"main set: {scores(main)}"] if main else []) + ([f"extreme stress set: {scores(stress)}"] if stress else [])
+        if head:
+            F.append(f"<b>{head}</b> " + "; ".join(parts) + ".")
+    if sweep_ds:
+        cc = A.count_curve(sweep_ds)
+        for m in [m for m in ranked if m in cc][:2]:
+            t = cc[m]
+            perfect = [b for b, k, n, *_ in t if n and k == n]
+            first_miss = next(((b, k, n) for b, k, n, *_ in t if n and k < n), None)
+            over, errs = sum(o for *_, o, _ in t), sum(e for *_, e in t)
+            if first_miss is None:
+                F.append(f"<b>{esc(m)} counts every sweep scene correctly</b> (up to 20 objects).")
+                continue
+            lead = (f"{esc(m)} counts perfectly up to {perfect[-1].split('–')[1]} objects, then "
+                    if perfect and t[0][0] in perfect else f"{esc(m)} already misses at small counts: ")
+            F.append(f"<b>Counting breaks down as objects are added.</b> {lead}"
+                     + ", ".join(f"{b}: {pct(k / n)}" for b, k, n, *_ in t if n and b not in perfect)
+                     + (f". {over} of its {errs} misses are over-counts." if errs else "."))
     for e in exps:
-        if e["name"] == "Familiar object edited" and e["model"] == "gpt-6.1-terra":
-            F.append(f"<b>Memorised-answer bias is largely gone for generic objects.</b> On edited boards, dice, "
-                     f"traffic lights, stars and patterned grids gpt-6.1-terra scores {pct(e['b'])} "
-                     f"(familiar versions {pct(e['a'])}); gpt-6-luna {pct(next((x['b'] for x in exps if x['name'] == e['name'] and x['model'] == 'gpt-6-luna'), None))}.")
+        if e["name"] != "Reasoning turned on":
+            continue
+        txt = (f"<b>Reasoning {'helps' if e['delta'] > 0.05 else 'barely changes' if e['delta'] > -0.05 else 'hurts'} "
+               f"{esc(e['model'])}</b>: {pct(e['a'], 1)} → {pct(e['b'], 1)} on the {esc(e['dataset'])} set"
+               + (f", at {e['cost_ratio']:.1f}× the cost per question" if e.get("cost_ratio") else ""))
+        if e.get("capped"):
+            cap, cut, n, ca = e["capped"]
+            txt += (f", but only with room to think: with a {cap}-token output cap it scored {pct(ca, 1)} because "
+                    f"{cut} of {n} answers were cut off mid-reasoning")
+        F.append(txt + ".")
+    if ranked:
+        weakest = ranked[-1]
+        lv = next((L for L in reversed(A.LEVELS)
+                   if sum(v.get(weakest, {}).get(L, [0, 0])[1] for v in tab.values()) > 0), None)
+        weak = sorted(((k[1], v[weakest][lv]) for k, v in tab.items()
+                       if lv and v.get(weakest, {}).get(lv, [0, 0])[1] >= 3), key=lambda x: x[1][0] / x[1][1])[:3]
+        weak = [w for w in weak if w[1][0] / w[1][1] < A.WEAK]
+        if weak:
+            F.append(f"<b>{esc(weakest)} shows the classic 'blind' failures</b> at {lv} difficulty: "
+                     + ", ".join(f"{s} {pct(k / n)}" for s, (k, n) in weak) + ".")
+    fam = [e for e in exps if e["name"] == "Familiar object edited"]
+    if fam:
+        F.append("<b>Memorised answers on edited familiar objects</b> (boards, dice, traffic lights, stars, "
+                 "patterned grids): " + "; ".join(f"{esc(e['model'])} {pct(e['a'])} on the familiar version vs "
+                                                 f"{pct(e['b'])} on the edited one" for e in fam) + ".")
+    for e in exps:
         if e["name"] == "Lower image resolution":
-            F.append(f"<b>Resolution is not the bottleneck overall</b> ({pct(e['a'], 1)} → {pct(e['b'], 1)} at 512 px), "
-                     "but it hurts counting and length comparison (see Where to improve).")
+            F.append(f"<b>Lower resolution changes {esc(e['model'])}'s accuracy by {100 * e['delta']:+.1f} points</b> "
+                     f"({pct(e['a'], 1)} → {pct(e['b'], 1)} at 512 px); per-subtype effects are under Where to improve.")
     P += [f"<p class='finding'>{f}</p>" for f in F]
     P.append("<p class='muted'>Small samples: many subtype-level numbers rest on 3–12 tasks. Intervals are shown "
              "where they matter; treat single-subtype differences under ~20 points as indicative.</p></section>")
@@ -319,9 +343,9 @@ def build_report(roots: list[Path], out: Path) -> Path:
     P.append("<section id='breaking'><h2>Breaking points</h2><p class='lead'>Accuracy as each family's "
              f"difficulty dial is turned up. Dashed line = {pct(A.WEAK)}.</p>")
     P.append(_figure(chart_levels(tab), "accuracy by difficulty for each subtype"))
-    if "count_sweep" in by:
-        cc = A.count_curve(by["count_sweep"])
-        P.append("<h3>Counting sweep</h3><p class='lead'>45 scenes of 5–20 target shapes among distractors.</p>")
+    if sweep_ds and A.count_curve(sweep_ds):
+        cc = A.count_curve(sweep_ds)
+        P.append(f"<h3>Counting sweep</h3><p class='lead'>{len(sweep_ds.tasks)} scenes of 5–20 target shapes among distractors.</p>")
         P.append(_figure(chart_counting(cc), "counting accuracy by number of objects"))
         P.append(_table(["model"] + [b for b, *_ in next(iter(cc.values()))] + ["over-counts / misses"],
                         [[esc(m)] + [f"{pct(k / n)} <span class='muted'>({k}/{n})</span>" if n else "—" for _, k, n, _, _ in s]
@@ -342,8 +366,7 @@ def build_report(roots: list[Path], out: Path) -> Path:
     P.append("</section>")
 
     # ---- errors
-    models = [m for m in ["gpt-6-luna", "gpt-6.1-terra", "gpt-6-luna + reasoning", "gpt-6.1-terra + reasoning"]
-              if any(m in d.results for d in datasets)]
+    models = [v for m in ranked for v in (m, m + A.REASONING) if any(v in d.results for d in datasets)]
     prof = A.error_profile(datasets, models)
     types = sorted({t for c in prof.values() for t in c}, key=lambda t: -sum(c[t] for c in prof.values()))
     P.append("<section id='errors'><h2>Error types</h2><p class='lead'>Every wrong answer is classified "
@@ -370,8 +393,8 @@ def build_report(roots: list[Path], out: Path) -> Path:
     # ---- gallery
     P.append("<section id='gallery'><h2>Failure examples</h2><p class='lead'>Real model answers on verified tasks.</p><div class='gallery'>")
     seen, cards = set(), []
-    for d in sorted(datasets, key=lambda d: {"stress": 0, "count_sweep": 1}.get(d.name, 2)):
-        for m in ["gpt-6.1-terra", "gpt-6-luna"]:
+    for d in sorted(datasets, key=lambda d: {"stress": 0, "counting": 1}.get(A.role(d), 2)):
+        for m in ranked:
             for r in A.primary(d.results.get(m, [])):
                 key = (m, r["subtype"])
                 if r["correct"] or key in seen:
@@ -399,8 +422,8 @@ def build_report(roots: list[Path], out: Path) -> Path:
     if val["rejected"]:
         P.append("<h3>Rejected tasks</h3><p class='lead'>Tasks that failed a check are excluded from evaluation automatically.</p>")
         P.append(_table(["dataset", "task", "reason"], [[r["dataset"], esc(r["id"]), esc(r["why"])] for r in val["rejected"]]))
-    if "demo" in by:
-        ct = A.corruption_test(by["demo"])
+    if main_ds:
+        ct = A.corruption_test(main_ds)
         P.append("<h3>Do the checks catch wrong answers?</h3><p class='lead'>Every answer in the main set was "
                  "deliberately corrupted (count +1, another label, flipped yes/no, value far off) and re-verified.</p>")
         P.append(_table(["family", "corrupted tasks caught"], [[f, f"{c}/{n}"] for f, (c, n) in sorted(ct.items())], num={1}))
@@ -411,8 +434,8 @@ def build_report(roots: list[Path], out: Path) -> Path:
     P.append("</section>")
 
     # ---- variation
-    if "demo" in by:
-        var = A.variation(by["demo"])
+    if main_ds:
+        var = A.variation(main_ds)
         P.append("<section id='variation'><h2>Meaningful variation</h2><p class='lead'>Main set. Near-duplicate "
                  "images are pairs from different items whose 256-bit perceptual hashes differ in 8 bits or fewer "
                  "(renders of the same item, such as labels on/off or control vs edited, are compared on purpose and "

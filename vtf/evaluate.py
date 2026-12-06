@@ -83,7 +83,10 @@ def evaluate(root: Path, tasks: list[Task], model: Model, variants: list[int],
     if model.offline:
         for job in jobs:
             r, e = run(job)
-            rows.append(r)
+            if r is not None:
+                rows.append(r)
+            else:
+                errors.append(e)
     else:
         with ThreadPoolExecutor(max_workers=workers) as pool:
             futures = [pool.submit(run, j) for j in jobs]
