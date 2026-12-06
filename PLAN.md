@@ -123,7 +123,7 @@ Output layout: `out/<dataset>/tasks.jsonl, images/, svg/, verification.jsonl, re
 
 ## 7. Roadmap
 
-**Status:** M1 done (5 Dec). M2 done (6 Dec): 4 families, 16 subtypes, 237/237 tasks verified; verifiers catch 100% of deliberately corrupted answers. M3 done (6 Dec): gpt-6-luna and gpt-6.1-terra on three datasets (main, extreme stress, counting sweep), plus low-res and reasoning settings; $0.39 of the $1 cap spent. M4 done (6 Dec): `vtf report` builds one self-contained HTML report across all datasets (findings, capability heatmap, breaking points, paired experiments, error types, recommendations, failure gallery, validation and variation evidence).
+**Status:** M1 done (5 Dec). M2 done (6 Dec): 4 families, 16 subtypes, 237/237 tasks verified; verifiers catch 100% of deliberately corrupted answers. M3 done (6 Dec): gpt-6-luna and gpt-6.1-terra on three datasets (main, extreme stress, counting sweep), plus low-res and reasoning settings; $0.39 of the $1 cap spent. M4 done (6 Dec): `vtf report` builds one self-contained HTML report across all datasets (findings, capability heatmap, breaking points, paired experiments, error types, recommendations, failure gallery, validation and variation evidence). Generalised (6 Dec): `pip install .` gives a `vtf test --model <provider>:<model>` tool for any provider, ready-made suites, plugin families. Phase 5 (clocks, paths) skipped to protect the submission. M6 done (6 Dec): README, samples/, docs/TECHNICAL.md, fresh-clone test.
 
 | Phase | Time | Work | Checkpoint |
 |---|---|---|---|

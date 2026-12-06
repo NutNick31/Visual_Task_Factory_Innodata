@@ -1,0 +1,240 @@
+{
+  "accuracy": {
+    "standard": {
+      "majority": {
+        "n": 321,
+        "accuracy": 0.2679,
+        "interval_95": [
+          0.2224,
+          0.3189
+        ],
+        "chance": 0.1658,
+        "cost_usd": 0.0
+      },
+      "gpt-6-luna": {
+        "n": 321,
+        "accuracy": 0.8598,
+        "interval_95": [
+          0.8176,
+          0.8936
+        ],
+        "chance": 0.1658,
+        "cost_usd": 0.0314
+      },
+      "gpt-6-luna · low-res": {
+        "n": 321,
+        "accuracy": 0.8442,
+        "interval_95": [
+          0.8005,
+          0.8798
+        ],
+        "chance": 0.1658,
+        "cost_usd": 0.0116
+      },
+      "gpt-6.1-terra": {
+        "n": 321,
+        "accuracy": 0.9938,
+        "interval_95": [
+          0.9776,
+          0.9983
+        ],
+        "chance": 0.1658,
+        "cost_usd": 0.1571
+      },
+      "oracle": {
+        "n": 321,
+        "accuracy": 1.0,
+        "interval_95": [
+          0.9882,
+          1.0
+        ],
+        "chance": 0.1658,
+        "cost_usd": 0.0
+      },
+      "random": {
+        "n": 321,
+        "accuracy": 0.162,
+        "interval_95": [
+          0.1257,
+          0.2063
+        ],
+        "chance": 0.1658,
+        "cost_usd": 0.0
+      }
+    },
+    "stress": {
+      "majority": {
+        "n": 182,
+        "accuracy": 0.3132,
+        "interval_95": [
+          0.2503,
+          0.3838
+        ],
+        "chance": 0.1257,
+        "cost_usd": 0.0
+      },
+      "gpt-6-luna": {
+        "n": 182,
+        "accuracy": 0.7033,
+        "interval_95": [
+          0.6333,
+          0.7649
+        ],
+        "chance": 0.1257,
+        "cost_usd": 0.0089
+      },
+      "gpt-6-luna + reasoning": {
+        "n": 182,
+        "accuracy": 0.9396,
+        "interval_95": [
+          0.895,
+          0.9659
+        ],
+        "chance": 0.1257,
+        "cost_usd": 0.0211
+      },
+      "gpt-6-luna + reasoning (400-token cap)": {
+        "n": 182,
+        "accuracy": 0.8736,
+        "interval_95": [
+          0.8175,
+          0.9143
+        ],
+        "chance": 0.1257,
+        "cost_usd": 0.019
+      },
+      "gpt-6.1-terra": {
+        "n": 182,
+        "accuracy": 0.967,
+        "interval_95": [
+          0.93,
+          0.9848
+        ],
+        "chance": 0.1257,
+        "cost_usd": 0.0891
+      },
+      "oracle": {
+        "n": 182,
+        "accuracy": 1.0,
+        "interval_95": [
+          0.9793,
+          1.0
+        ],
+        "chance": 0.1257,
+        "cost_usd": 0.0
+      },
+      "random": {
+        "n": 182,
+        "accuracy": 0.1429,
+        "interval_95": [
+          0.0994,
+          0.2011
+        ],
+        "chance": 0.1257,
+        "cost_usd": 0.0
+      }
+    },
+    "counting": {
+      "majority": {
+        "n": 45,
+        "accuracy": 0.0222,
+        "interval_95": [
+          0.0039,
+          0.1157
+        ],
+        "chance": 0.0244,
+        "cost_usd": 0.0
+      },
+      "gpt-6-luna": {
+        "n": 45,
+        "accuracy": 0.2444,
+        "interval_95": [
+          0.1424,
+          0.3867
+        ],
+        "chance": 0.0244,
+        "cost_usd": 0.0022
+      },
+      "gpt-6.1-terra": {
+        "n": 45,
+        "accuracy": 0.5778,
+        "interval_95": [
+          0.433,
+          0.7103
+        ],
+        "chance": 0.0244,
+        "cost_usd": 0.0221
+      },
+      "gpt-6.1-terra + reasoning": {
+        "n": 45,
+        "accuracy": 1.0,
+        "interval_95": [
+          0.9213,
+          1.0
+        ],
+        "chance": 0.0244,
+        "cost_usd": 0.0401
+      },
+      "oracle": {
+        "n": 45,
+        "accuracy": 1.0,
+        "interval_95": [
+          0.9213,
+          1.0
+        ],
+        "chance": 0.0244,
+        "cost_usd": 0.0
+      },
+      "random": {
+        "n": 45,
+        "accuracy": 0.0444,
+        "interval_95": [
+          0.0123,
+          0.1483
+        ],
+        "chance": 0.0244,
+        "cost_usd": 0.0
+      }
+    }
+  },
+  "verification": [
+    {
+      "dataset": "standard",
+      "tasks": 321,
+      "passed": 321,
+      "images": 201
+    },
+    {
+      "dataset": "stress",
+      "tasks": 184,
+      "passed": 182,
+      "images": 109
+    },
+    {
+      "dataset": "counting",
+      "tasks": 45,
+      "passed": 45,
+      "images": 45
+    }
+  ],
+  "corruption_test": {
+    "charts": {
+      "caught": 141,
+      "total": 141
+    },
+    "geometry": {
+      "caught": 48,
+      "total": 48
+    },
+    "counting": {
+      "caught": 60,
+      "total": 60
+    },
+    "counterfactual": {
+      "caught": 60,
+      "total": 60
+    }
+  },
+  "api_spend_usd": 0.392,
+  "api_calls": 2141
+}
