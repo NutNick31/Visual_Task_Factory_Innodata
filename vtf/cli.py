@@ -232,6 +232,7 @@ def main(argv: list[str] | None = None) -> int:
                                 "multimodal models. Start with: vtf test --model <provider>:<model>")
     p.add_argument("--version", action="version", version=f"vtf {__version__}")
     p.add_argument("--config", help="config file (default: ./vtf.yaml or ./config.yaml over built-in defaults)")
+    p.add_argument("--plugin", action="append", help="extra task-family module or .py file (repeatable)")
     sub = p.add_subparsers(dest="cmd", required=True)
 
     def paid(sp):
@@ -307,6 +308,10 @@ def main(argv: list[str] | None = None) -> int:
     sp.set_defaults(fn=cmd_run)
 
     args = p.parse_args(argv)
+    if args.plugin:  # extra task families, e.g. --plugin my_families.py
+        import os
+
+        os.environ["VTF_PLUGINS"] = ",".join(filter(None, [os.environ.get("VTF_PLUGINS", ""), *args.plugin]))
     return args.fn(args)
 
 

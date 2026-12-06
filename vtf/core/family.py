@@ -8,7 +8,9 @@ means adding one file, and removing one means disabling it in config.yaml.
 from __future__ import annotations
 
 import importlib
+import os
 import pkgutil
+import sys
 from abc import ABC, abstractmethod
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -33,12 +35,35 @@ def register(cls: type["TaskFamily"]) -> type["TaskFamily"]:
 
 
 def discover() -> dict[str, type["TaskFamily"]]:
+    """Built-in families plus plugins named in VTF_PLUGINS (module names or .py paths, comma-separated)."""
     import vtf.families
 
     for mod in pkgutil.iter_modules(vtf.families.__path__):
         if not mod.name.startswith("_"):
             importlib.import_module(f"vtf.families.{mod.name}")
+    for entry in filter(None, (e.strip() for e in os.environ.get("VTF_PLUGINS", "").split(","))):
+        _load_plugin(entry)
     return REGISTRY
+
+
+_LOADED_PLUGINS: set[str] = set()
+
+
+def _load_plugin(entry: str) -> None:
+    if entry in _LOADED_PLUGINS:
+        return
+    if entry.endswith(".py"):
+        import importlib.util
+
+        path = Path(entry).resolve()
+        spec = importlib.util.spec_from_file_location(f"vtf_plugin_{path.stem}", path)
+        module = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(module)
+    else:
+        if os.getcwd() not in sys.path:
+            sys.path.insert(0, os.getcwd())
+        importlib.import_module(entry)
+    _LOADED_PLUGINS.add(entry)
 
 
 def get_family(name: str, config: dict | None = None) -> "TaskFamily":
