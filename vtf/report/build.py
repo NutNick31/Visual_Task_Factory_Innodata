@@ -236,8 +236,9 @@ def build_report(roots: list[Path], out: Path, cache_dir: Path | str = ".cache")
 
     P = [f"<!DOCTYPE html><html lang='en'><head><meta charset='utf-8'><meta name='viewport' content='width=device-width,initial-scale=1'>"
          f"<title>Visual Task Factory — report</title><style>{CSS}</style></head><body class='viz-root'><main>"]
+    tested = ", ".join(esc(m) for m in A.BASE_MODELS) or "the models tested"
     P.append("<header><h1>Visual Task Factory</h1><p class='sub'>Synthetic visual tasks with independently "
-             "verified answers, and what they reveal about two current multimodal models.</p></header>")
+             f"verified answers, and what they reveal about {tested}.</p></header>")
     P.append("<nav>" + "".join(f"<a href='#{a}'>{t}</a>" for a, t in [
         ("findings", "Key findings"), ("models", "Models"), ("profile", "Capability profile"),
         ("breaking", "Breaking points"), ("experiments", "Controlled experiments"), ("errors", "Error types"),
