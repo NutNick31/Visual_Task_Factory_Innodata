@@ -28,7 +28,7 @@ Visual Task Factory builds images from code, so every factor that matters (numbe
 | `counting` | disjoint, rings, nested, grid | counting | 4 to 28 objects, overlap, nesting, grid size, distractors |
 | `counterfactual` | board, dice, traffic, star, pattern | seeing vs. remembering | a familiar object (chess board, die, traffic light, star) with its count edited, paired with an unedited control |
 
-Every family has four difficulty levels: easy, medium, hard and extreme. The research behind each family is in [PLAN.md](PLAN.md#2-research-basis-why-these-task-families).
+Every family has four difficulty levels: easy, medium, hard and extreme. The research behind each family is in [docs/TECHNICAL.md](docs/TECHNICAL.md#research-basis).
 
 ## Results
 
@@ -71,6 +71,36 @@ python -m venv .venv && source .venv/bin/activate
 pip install .                      # Python 3.10+; dependencies: numpy, matplotlib, pyyaml, pillow
 
 vtf test --model random            # offline smoke test: no key, no cost, about 25 s
+```
+
+### Reading the commands
+
+Type each command in a terminal, from the repository folder, and press Enter. In this README:
+
+| You see | It means | Example |
+|---|---|---|
+| `<spec>`, `DIR`, `N` | a value you fill in, without the `< >` | `--model openai:gpt-6-luna`, `--dataset vtf_out/mine`, `--images 12` |
+| `[ ... ]` | optional: leave it out to use the default | `vtf test --model random` runs the `quick` suite |
+| `a\|b\|c` | choose exactly one | `--suite standard` |
+| `# ...` | a comment, not part of the command | |
+| `\` at the end of a line | the command continues on the next line | |
+
+Things that commonly trip people up:
+
+* **`vtf: command not found`**: the virtual environment is not active. Every new terminal needs `source .venv/bin/activate` again (on Windows: `.venv\Scripts\activate`).
+* **Quote model specs that contain `?` or `&`**, or the shell will cut them up: `--model "openai:gpt-6-luna?effort=low&max_tokens=2000"`.
+* **`--model` can be given several times** to test several models in one run.
+* **Paid runs ask for confirmation** first. Add `--dry-run` to see only the cost estimate, or `-y` to skip the question.
+
+### Getting help
+
+```bash
+vtf --help              # list every command
+vtf test --help         # every option of one command (works for generate, verify, eval, report, ...)
+vtf --version
+vtf suites              # the ready-made test suites and their sizes
+vtf providers           # supported providers, the spec format and which key variable each needs
+vtf families            # the task families and their subtypes
 ```
 
 ### Test a model
@@ -229,7 +259,6 @@ This repository's own `config.yaml` writes to `out/` and `.cache/`.
 | [`samples/report.html`](samples/report.html) | the full report: findings, capability heatmap, breaking points, experiments, error types, recommendations, failure gallery, validation and variation evidence |
 | [`samples/`](samples/) | example images, tasks, verification records, model answers and `summary.json` |
 | [`docs/TECHNICAL.md`](docs/TECHNICAL.md) | technical write-up |
-| [`PLAN.md`](PLAN.md) | research basis, design and roadmap |
 | `tests/` | 30 tests: determinism, verifiers catch corrupted answers, scoring, providers against a fake server, budget cap, plugins, report |
 
 ## Limits

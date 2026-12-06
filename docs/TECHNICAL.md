@@ -17,6 +17,17 @@ We therefore draw every image from code. Each task family exposes **dials**, the
 
 Families are plugins: one file with `sample_dials`, `generate`, `verify` and distractors, registered by a decorator. External families load through `--plugin` (see `examples/stripes_family.py`).
 
+### Research basis
+
+Each family targets a weakness reported in published work.
+
+| Finding | Source | Family it motivates |
+|---|---|---|
+| Models score about 90% on simple chart QA, but GPT-4o gets 84% on descriptive and 47% on reasoning chart questions (humans 92% and 80%) | CharXiv (charxiv.github.io) | charts: printed values on/off, reasoning questions |
+| Top models fail at counting line intersections (41–76%), judging whether circles touch, counting overlapping shapes and counting grid rows and columns | "VLMs are blind" (vlmsareblind.github.io) | geometry, counting |
+| On counterfactual images (a five-legged dog, a chess board with an edited square count) accuracy is 17%, and 75.7% of answers give the familiar value; asking the model to double-check adds about 2 points | "VLMs are biased" (vlmsarebiased.github.io) | counterfactual |
+| Geometric perception (angles, lengths, shapes) is far below human level | VisOnlyQA (visonlyqa.github.io) | geometry |
+
 ## 2. Generation
 
 * **Seeding.**
